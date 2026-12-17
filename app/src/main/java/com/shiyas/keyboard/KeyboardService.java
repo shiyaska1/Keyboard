@@ -1,0 +1,428 @@
+package com.shiyas.keyboard;
+
+import android.Manifest;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.inputmethodservice.InputMethodService;
+import android.media.MediaRecorder;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+/** Red Pencil keyboard: QWERTY + number row, paste / copy / clear, AssemblyAI voice typing. */
+public class KeyboardService extends InputMethodService {
+    private static final int BG = 0xFF1B1D22, KEY = 0xFF2B2F38, SPECIAL = 0xFF3A404C,
+            ACCENT = 0xFF2F6FED, REC = 0xFFE5342A;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private LinearLayout keysArea;
+    private TextView micKey;
+    private String layer = "abc";
+    private boolean shift, caps, land;
+    private long lastShiftTap;
+    private EditorInfo editor;
+    private Runnable repeat;
+
+    private MediaRecorder recorder;
+    private File recFile;
+    private boolean recording, busy;
+
+    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
+
+    /* ---------- lifecycle ---------- */
+
+    @Override
+    public View onCreateInputView() { return build(); }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        setInputView(build());
+    }
+
+    @Override
+    public void onStartInputView(EditorInfo info, boolean restarting) {
+        super.onStartInputView(info, restarting);
+        editor = info;
+        if (!restarting) { layer = "abc"; shift = false; caps = false; }
+        if (keysArea != null) render();
+    }
+
+    @Override
+    public void onDestroy() {
+        stopRepeat();
+        releaseRecorder();
+        super.onDestroy();
+    }
+
+    /* ---------- building the keyboard ---------- */
+
+    private View build() {
+        land = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+        root.setPadding(dp(3), dp(4), dp(3), dp(4));
+
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.HORIZONTAL);
+        root.addView(tools, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 36 : 40)));
+        tools.addView(makeKey("PASTE", "📋 Paste", 1f, true));
+        tools.addView(makeKey("COPY", "Copy", 1f, true));
+        tools.addView(makeKey("CLEAR", "Clear", 1f, true));
+        micKey = makeKey("MIC", "🎤", 1f, true);
+        if (recording) setBg(micKey, REC);
+        tools.addView(micKey);
+        tools.addView(makeKey("GLOBE", "🌐", 1f, true));
+
+        keysArea = new LinearLayout(this);
+        keysArea.setOrientation(LinearLayout.VERTICAL);
+        root.addView(keysArea, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        render();
+        return root;
+    }
+
+    private String[] rowsFor() {
+        String digits = "1 2 3 4 5 6 7 8 9 0";
+        switch (layer) {
+            case "num":
+                return new String[]{digits, "@ # ₹ _ & - + ( ) /", "SYM * \" ' : ; ! ? BACK", "ABC , SPACE . ENTER"};
+            case "sym":
+                return new String[]{digits, "~ ` | • √ π ÷ × ¶ ∆", "NUM £ € $ ¢ ^ ° = % BACK", "ABC , SPACE . ENTER"};
+            default:
+                return new String[]{digits, "q w e r t y u i o p", "a s d f g h j k l",
+                        "SHIFT z x c v b n m BACK", "NUM , SPACE . ENTER"};
+        }
+    }
+
+    private void render() {
+        keysArea.removeAllViews();
+        int h = dp(land ? 38 : 48);
+        for (String row : rowsFor()) {
+            LinearLayout r = new LinearLayout(this);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            for (String tok : row.split(" ")) {
+                float w = 1f;
+                if (tok.equals("SPACE")) w = 4.5f;
+                else if (tok.length() > 1) w = 1.5f;
+                r.addView(makeKey(tok, labelFor(tok), w, false));
+            }
+            keysArea.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h));
+        }
+    }
+
+    private String labelFor(String tok) {
+        switch (tok) {
+            case "SHIFT": return caps ? "⇪" : "⇧";
+            case "BACK": return "⌫";
+            case "SPACE": return "";
+            case "ENTER": return "↵";
+            case "NUM": return "?123";
+            case "SYM": return "=\\<";
+            case "ABC": return "ABC";
+            default:
+                if (layer.equals("abc") && tok.length() == 1 && Character.isLetter(tok.charAt(0)) && (shift || caps)) {
+                    return tok.toUpperCase();
+                }
+                return tok;
+        }
+    }
+
+    private void setBg(View v, int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(6));
+        v.setBackground(g);
+    }
+
+    private TextView makeKey(final String token, String label, float weight, boolean tool) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setGravity(Gravity.CENTER);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(tool ? 14 : (land ? 17 : 20));
+        boolean special = tool || token.length() > 1;
+        int color = special ? SPECIAL : KEY;
+        if (token.equals("ENTER") || (token.equals("SHIFT") && (shift || caps))) color = ACCENT;
+        setBg(t, color);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weight);
+        lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        t.setLayoutParams(lp);
+        t.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.setAlpha(0.6f);
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    press(token);
+                    if (token.equals("BACK")) startRepeat();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.setAlpha(1f);
+                    stopRepeat();
+                    return true;
+                default:
+                    return true;
+            }
+        });
+        return t;
+    }
+
+    /* ---------- key handling ---------- */
+
+    private void startRepeat() {
+        stopRepeat();
+        repeat = new Runnable() {
+            @Override public void run() {
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                ui.postDelayed(this, 55);
+            }
+        };
+        ui.postDelayed(repeat, 400);
+    }
+
+    private void stopRepeat() {
+        if (repeat != null) { ui.removeCallbacks(repeat); repeat = null; }
+    }
+
+    private void press(String tok) {
+        InputConnection ic = getCurrentInputConnection();
+        switch (tok) {
+            case "SHIFT": {
+                long now = System.currentTimeMillis();
+                if (now - lastShiftTap < 350) { caps = true; shift = false; }
+                else if (caps) { caps = false; shift = false; }
+                else shift = !shift;
+                lastShiftTap = now;
+                render();
+                return;
+            }
+            case "BACK": sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); return;
+            case "SPACE": if (ic != null) ic.commitText(" ", 1); return;
+            case "ENTER": enter(ic); return;
+            case "NUM": layer = "num"; render(); return;
+            case "SYM": layer = "sym"; render(); return;
+            case "ABC": layer = "abc"; render(); return;
+            case "PASTE": paste(ic); return;
+            case "COPY": copyAll(ic); return;
+            case "CLEAR": if (ic != null) ic.deleteSurroundingText(100000, 100000); return;
+            case "MIC": toggleMic(); return;
+            case "GLOBE": switchKeyboard(); return;
+            default:
+                if (ic == null) return;
+                String ch = tok;
+                if (layer.equals("abc") && (shift || caps)) ch = tok.toUpperCase();
+                ic.commitText(ch, 1);
+                if (shift && !caps) { shift = false; render(); }
+        }
+    }
+
+    private void enter(InputConnection ic) {
+        if (editor != null && ic != null) {
+            int action = editor.imeOptions & EditorInfo.IME_MASK_ACTION;
+            boolean multi = (editor.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
+            boolean noAction = (editor.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0;
+            if (!multi && !noAction && action != EditorInfo.IME_ACTION_NONE
+                    && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+                ic.performEditorAction(action);
+                return;
+            }
+        }
+        sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+    }
+
+    private void paste(InputConnection ic) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipData d = cm == null ? null : cm.getPrimaryClip();
+        if (d == null || d.getItemCount() == 0 || ic == null) return;
+        CharSequence s = d.getItemAt(0).coerceToText(this);
+        if (s != null && s.length() > 0) ic.commitText(s, 1);
+    }
+
+    private void copyAll(InputConnection ic) {
+        if (ic == null) return;
+        CharSequence sel = ic.getSelectedText(0);
+        String text;
+        if (sel != null && sel.length() > 0) {
+            text = sel.toString();
+        } else {
+            CharSequence b = ic.getTextBeforeCursor(100000, 0);
+            CharSequence a = ic.getTextAfterCursor(100000, 0);
+            text = (b == null ? "" : b.toString()) + (a == null ? "" : a.toString());
+        }
+        if (text.isEmpty()) return;
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("text", text));
+        toast("Copied");
+    }
+
+    private void switchKeyboard() {
+        if (Build.VERSION.SDK_INT >= 28 && switchToPreviousInputMethod()) return;
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showInputMethodPicker();
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    private void openApp() {
+        Intent i = new Intent(this, MainActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+    }
+
+    /* ---------- voice typing (AssemblyAI) ---------- */
+
+    private void toggleMic() {
+        if (busy) return;
+        if (recording) { stopAndTranscribe(); return; }
+        final String key = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                .getString(MainActivity.KEY_ASM, "");
+        if (key.isEmpty()) { toast("Add your AssemblyAI key in the keyboard app"); openApp(); return; }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            toast("Allow the microphone in the keyboard app");
+            openApp();
+            return;
+        }
+        try {
+            recFile = new File(getCacheDir(), "voice.m4a");
+            recorder = new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioSamplingRate(16000);
+            recorder.setAudioEncodingBitRate(64000);
+            recorder.setOutputFile(recFile.getAbsolutePath());
+            recorder.prepare();
+            recorder.start();
+            recording = true;
+            if (micKey != null) setBg(micKey, REC);
+            toast("Recording - tap the mic again to stop");
+        } catch (Exception e) {
+            releaseRecorder();
+            toast("Could not start the microphone");
+        }
+    }
+
+    private void releaseRecorder() {
+        if (recorder != null) {
+            try { recorder.release(); } catch (Exception ignored) { }
+            recorder = null;
+        }
+        recording = false;
+    }
+
+    private void stopAndTranscribe() {
+        boolean ok = true;
+        try { recorder.stop(); } catch (RuntimeException e) { ok = false; }
+        releaseRecorder();
+        if (micKey != null) setBg(micKey, SPECIAL);
+        if (!ok || recFile == null || !recFile.exists() || recFile.length() < 1000) {
+            toast("Recording too short");
+            return;
+        }
+        final String key = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                .getString(MainActivity.KEY_ASM, "");
+        final File f = recFile;
+        busy = true;
+        if (micKey != null) micKey.setText("…");
+        new Thread(() -> {
+            String text = null, err = null;
+            try { text = transcribe(f, key); } catch (Exception e) { err = e.getMessage(); }
+            final String t = text, er = err;
+            ui.post(() -> {
+                busy = false;
+                if (micKey != null) micKey.setText("🎤");
+                if (er != null) { toast(er); return; }
+                InputConnection ic = getCurrentInputConnection();
+                if (t == null || t.isEmpty()) { toast("No speech found"); return; }
+                if (ic != null) ic.commitText(t, 1);
+            });
+        }).start();
+    }
+
+    private String transcribe(File f, String key) throws Exception {
+        byte[] audio = readAll(f);
+        String up = http("POST", "https://api.assemblyai.com/v2/upload", key, audio, "application/octet-stream");
+        String uploadUrl = new JSONObject(up).optString("upload_url", "");
+        if (uploadUrl.isEmpty()) throw new IOException("Could not upload the recording");
+        String body = new JSONObject().put("audio_url", uploadUrl).toString();
+        String tr = http("POST", "https://api.assemblyai.com/v2/transcript", key, body.getBytes("UTF-8"), "application/json");
+        String id = new JSONObject(tr).optString("id", "");
+        if (id.isEmpty()) throw new IOException("AssemblyAI did not accept the request");
+        for (int i = 0; i < 150; i++) {
+            Thread.sleep(2000);
+            JSONObject info = new JSONObject(http("GET", "https://api.assemblyai.com/v2/transcript/" + id, key, null, null));
+            String st = info.optString("status", "");
+            if (st.equals("completed")) return info.optString("text", "").trim();
+            if (st.equals("error")) throw new IOException(info.optString("error", "Could not transcribe"));
+        }
+        throw new IOException("Transcription is taking too long");
+    }
+
+    private byte[] readAll(File f) throws IOException {
+        try (InputStream in = new FileInputStream(f); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    private String http(String method, String url, String key, byte[] body, String ctype) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setRequestMethod(method);
+        c.setConnectTimeout(20000);
+        c.setReadTimeout(60000);
+        c.setRequestProperty("authorization", key);
+        if (ctype != null) c.setRequestProperty("content-type", ctype);
+        if (body != null) {
+            c.setDoOutput(true);
+            try (OutputStream o = c.getOutputStream()) { o.write(body); }
+        }
+        int code = c.getResponseCode();
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        String resp = "";
+        if (in != null) {
+            try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                resp = out.toString("UTF-8");
+            }
+        }
+        if (code == 401) throw new IOException("AssemblyAI rejected the API key");
+        if (code >= 400) throw new IOException("AssemblyAI error " + code);
+        return resp;
+    }
+}
