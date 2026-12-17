@@ -61,6 +61,8 @@ public class KeyboardService extends InputMethodService {
     private String pendingVoice;
     private LinearLayout voiceRow;
     private TextView voiceText;
+    private ScrollView voiceScroll;
+    private int vCursor;
     private String query = "";
 
     private MediaRecorder recorder;
@@ -132,18 +134,33 @@ public class KeyboardService extends InputMethodService {
         voiceRow = new LinearLayout(this);
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
         voiceText = new TextView(this);
-        voiceText.setTextSize(14);
+        voiceText.setTextSize(16);
         voiceText.setTextColor(Color.WHITE);
-        voiceText.setMaxLines(3);
-        voiceText.setGravity(Gravity.CENTER_VERTICAL);
-        voiceText.setPadding(dp(10), dp(4), dp(10), dp(4));
+        voiceText.setPadding(dp(10), dp(6), dp(10), dp(6));
+        voiceText.setClickable(true);
         setBg(voiceText, 0xFF14301F);
+        final float[] down = new float[2];
+        voiceText.setOnTouchListener((v, e) -> {              // tap in the text = move the cursor there
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { down[0] = e.getX(); down[1] = e.getY(); }
+            else if (e.getActionMasked() == MotionEvent.ACTION_UP && pendingVoice != null
+                    && Math.abs(e.getX() - down[0]) < dp(8) && Math.abs(e.getY() - down[1]) < dp(8)) {
+                int off = voiceText.getOffsetForPosition(e.getX(), e.getY());
+                if (off > vCursor) off--;                    // the cursor mark itself takes one character
+                vCursor = Math.max(0, Math.min(pendingVoice.length(), off));
+                updateVoice(false);
+            }
+            return false;
+        });
+        voiceScroll = new ScrollView(this);
+        voiceScroll.addView(voiceText);
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 5f);
         vlp.setMargins(dp(2), dp(2), dp(2), dp(2));
-        voiceRow.addView(voiceText, vlp);
+        voiceRow.addView(voiceScroll, vlp);
+        voiceRow.addView(makeKey("VLEFT", "\u25C0", 0.6f, true));
+        voiceRow.addView(makeKey("VRIGHT", "\u25B6", 0.6f, true));
         voiceRow.addView(makeKey("VAPPLY", "Apply", 1.3f, true));
-        voiceRow.addView(makeKey("VDISCARD", "\\u2715", 0.7f, true));
-        root.addView(voiceRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 44 : 58)));
+        voiceRow.addView(makeKey("VDISCARD", "\u2715", 0.6f, true));
+        root.addView(voiceRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 92)));
         updateVoice(false);
 
         snipPanel = new LinearLayout(this);
@@ -271,7 +288,7 @@ public class KeyboardService extends InputMethodService {
         stopRepeat();
         repeat = new Runnable() {
             @Override public void run() {
-                if (snipMode) backQuery(); else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                if (pendingVoice != null) voiceBack(); else if (snipMode) backQuery(); else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
                 ui.postDelayed(this, 55);
             }
         };
@@ -295,6 +312,7 @@ public class KeyboardService extends InputMethodService {
             if (pendingVoice != null) { String v = pendingVoice; pendingVoice = null; updateVoice(true); commitLong(v); }
             return;
         }
+        if (pendingVoice != null && voiceKey(tok)) return;
         if (tok.equals("VDISCARD")) { pendingVoice = null; updateVoice(true); return; }
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
@@ -331,10 +349,52 @@ public class KeyboardService extends InputMethodService {
 
     /* ---------- snippets (title + content) ---------- */
 
+    private void voiceBack() {
+        if (pendingVoice == null || vCursor <= 0) return;
+        int n = (vCursor >= 2 && Character.isLowSurrogate(pendingVoice.charAt(vCursor - 1))) ? 2 : 1;
+        pendingVoice = pendingVoice.substring(0, vCursor - n) + pendingVoice.substring(vCursor);
+        vCursor -= n;
+        updateVoice(false);
+    }
+
+    private void voiceInsert(String x) {
+        pendingVoice = pendingVoice.substring(0, vCursor) + x + pendingVoice.substring(vCursor);
+        vCursor += x.length();
+        updateVoice(false);
+    }
+
+    /** While the voice preview is open, the keys edit the preview text instead of the app's field. */
+    private boolean voiceKey(String tok) {
+        switch (tok) {
+            case "VLEFT": if (vCursor > 0) { vCursor--; updateVoice(false); } return true;
+            case "VRIGHT": if (vCursor < pendingVoice.length()) { vCursor++; updateVoice(false); } return true;
+            case "BACK": voiceBack(); return true;
+            case "SPACE": voiceInsert(" "); return true;
+            default:
+                if (tok.length() != 1) return false;
+                String ch = (layer.equals("abc") && (shift || caps)) ? tok.toUpperCase() : tok;
+                voiceInsert(ch);
+                if (shift && !caps) { shift = false; render(); }
+                return true;
+        }
+    }
+
     private void updateVoice(boolean rerender) {
         if (voiceRow == null) return;
         voiceRow.setVisibility(pendingVoice == null ? View.GONE : View.VISIBLE);
-        if (pendingVoice != null) voiceText.setText("\uD83C\uDFA4 " + pendingVoice + "   [Apply / Enter = insert]");
+        if (pendingVoice != null) {
+            vCursor = Math.max(0, Math.min(pendingVoice.length(), vCursor));
+            android.text.SpannableString sp = new android.text.SpannableString(
+                    pendingVoice.substring(0, vCursor) + "|" + pendingVoice.substring(vCursor));
+            sp.setSpan(new android.text.style.ForegroundColorSpan(0xFF5BC0FF), vCursor, vCursor + 1, 0);
+            sp.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), vCursor, vCursor + 1, 0);
+            voiceText.setText(sp);
+            voiceText.post(() -> {
+                android.text.Layout l = voiceText.getLayout();
+                if (l == null || voiceScroll == null) return;
+                voiceScroll.scrollTo(0, Math.max(0, l.getLineTop(l.getLineForOffset(vCursor)) - dp(8)));
+            });
+        }
         if (rerender && keysArea != null) render();
     }
 
@@ -550,6 +610,7 @@ public class KeyboardService extends InputMethodService {
                 InputConnection ic = getCurrentInputConnection();
                 if (t == null || t.isEmpty()) { toast("No speech found"); return; }
                 pendingVoice = pendingVoice == null ? t : pendingVoice + " " + t;
+                vCursor = pendingVoice.length();
                 updateVoice(true);
             });
         }).start();
