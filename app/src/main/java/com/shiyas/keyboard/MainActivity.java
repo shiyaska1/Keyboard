@@ -13,7 +13,10 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
+import android.app.AlertDialog;
 import android.widget.Button;
+import android.widget.CheckBox;
+import java.util.List;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -26,6 +29,7 @@ public class MainActivity extends Activity {
     static final String KEY_ASM = "asmKey";
 
     private EditText keyField;
+    private LinearLayout snipHolder;
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
@@ -99,6 +103,54 @@ public class MainActivity extends Activity {
         note.setGravity(Gravity.START);
         col.addView(note);
 
+        col.addView(label("Image to Base64 (the picture key on the keyboard)", 16, true));
+        final CheckBox prefix = new CheckBox(this);
+        prefix.setText("Add the data:image/...;base64, prefix");
+        prefix.setChecked(getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("dataUri", true));
+        prefix.setOnCheckedChangeListener((b, on) ->
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("dataUri", on).apply());
+        col.addView(prefix);
+
+        col.addView(label("Saved snippets (title + content)", 16, true));
+        final EditText titleField = new EditText(this);
+        titleField.setHint("Title");
+        titleField.setSingleLine(true);
+        col.addView(titleField);
+        final EditText contentField = new EditText(this);
+        contentField.setHint("Content");
+        contentField.setMinLines(3);
+        contentField.setGravity(Gravity.TOP);
+        contentField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        col.addView(contentField);
+        col.addView(button("Add snippet", v -> {
+            String t = titleField.getText().toString().trim(), c = contentField.getText().toString();
+            if (t.isEmpty() || c.isEmpty()) { Toast.makeText(this, "Enter a title and content", Toast.LENGTH_SHORT).show(); return; }
+            Snippets.add(this, t, c);
+            titleField.setText("");
+            contentField.setText("");
+            refreshSnips();
+        }));
+        snipHolder = new LinearLayout(this);
+        snipHolder.setOrientation(LinearLayout.VERTICAL);
+        col.addView(snipHolder);
+        refreshSnips();
+
         setContentView(sv);
+    }
+
+    private void refreshSnips() {
+        snipHolder.removeAllViews();
+        List<String[]> all = Snippets.load(this);
+        for (int i = 0; i < all.size(); i++) {
+            final int idx = i;
+            final String[] sn = all.get(i);
+            Button b = button(sn[0] + "   (tap to delete)", v -> new AlertDialog.Builder(this)
+                    .setTitle("Delete this snippet?")
+                    .setMessage(sn[0] + "\n\n" + (sn[1].length() > 200 ? sn[1].substring(0, 200) + "..." : sn[1]))
+                    .setPositiveButton("Delete", (d, w) -> { Snippets.remove(this, idx); refreshSnips(); })
+                    .setNegativeButton("Cancel", null)
+                    .show());
+            snipHolder.addView(b);
+        }
     }
 }

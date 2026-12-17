@@ -23,6 +23,8 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.ScrollView;
+import java.util.List;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -52,13 +54,36 @@ public class KeyboardService extends InputMethodService {
     private EditorInfo editor;
     private Runnable repeat;
 
+    private static KeyboardService instance;
+    private LinearLayout snipPanel, snipList;
+    private TextView queryView;
+    private boolean snipMode;
+    private String query = "";
+
     private MediaRecorder recorder;
     private File recFile;
     private boolean recording, busy;
 
+    static void deliver(final String s) {
+        final KeyboardService k = instance;
+        if (k == null) return;
+        k.ui.postDelayed(() -> k.commitLong(s), 600);
+    }
+
+    private void commitLong(String s) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) { toast("Tap a text field first"); return; }
+        ic.beginBatchEdit();
+        for (int i = 0; i < s.length(); i += 30000) ic.commitText(s.substring(i, Math.min(s.length(), i + 30000)), 1);
+        ic.endBatchEdit();
+    }
+
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
     /* ---------- lifecycle ---------- */
+
+    @Override
+    public void onCreate() { super.onCreate(); instance = this; }
 
     @Override
     public View onCreateInputView() { return build(); }
@@ -81,6 +106,7 @@ public class KeyboardService extends InputMethodService {
     public void onDestroy() {
         stopRepeat();
         releaseRecorder();
+        if (instance == this) instance = null;
         super.onDestroy();
     }
 
@@ -97,13 +123,40 @@ public class KeyboardService extends InputMethodService {
         tools.setOrientation(LinearLayout.HORIZONTAL);
         root.addView(tools, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 36 : 40)));
-        tools.addView(makeKey("PASTE", "📋 Paste", 1f, true));
+        tools.addView(makeKey("PASTE", "Paste", 1f, true));
         tools.addView(makeKey("COPY", "Copy", 1f, true));
         tools.addView(makeKey("CLEAR", "Clear", 1f, true));
         micKey = makeKey("MIC", "🎤", 1f, true);
         if (recording) setBg(micKey, REC);
         tools.addView(micKey);
-        tools.addView(makeKey("GLOBE", "🌐", 1f, true));
+        tools.addView(makeKey("SNIP", "\uD83D\uDCDD", 0.8f, true));
+        tools.addView(makeKey("IMG", "\uD83D\uDDBC", 0.8f, true));
+        tools.addView(makeKey("GLOBE", "\uD83C\uDF10", 0.8f, true));
+
+        snipPanel = new LinearLayout(this);
+        snipPanel.setOrientation(LinearLayout.VERTICAL);
+        snipPanel.setVisibility(snipMode ? View.VISIBLE : View.GONE);
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        queryView = new TextView(this);
+        queryView.setTextSize(15);
+        queryView.setGravity(Gravity.CENTER_VERTICAL);
+        queryView.setPadding(dp(10), 0, dp(10), 0);
+        queryView.setSingleLine(true);
+        setBg(queryView, 0xFF101217);
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3f);
+        qlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        top.addView(queryView, qlp);
+        top.addView(makeKey("SNIPSAVE", "+ Save", 1f, true));
+        top.addView(makeKey("SNIP", "\u2715", 0.6f, true));
+        snipPanel.addView(top, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
+        ScrollView sv = new ScrollView(this);
+        snipList = new LinearLayout(this);
+        snipList.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(snipList);
+        snipPanel.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 100)));
+        root.addView(snipPanel);
+        refreshSnips();
 
         keysArea = new LinearLayout(this);
         keysArea.setOrientation(LinearLayout.VERTICAL);
@@ -205,7 +258,7 @@ public class KeyboardService extends InputMethodService {
         stopRepeat();
         repeat = new Runnable() {
             @Override public void run() {
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                if (snipMode) backQuery(); else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
                 ui.postDelayed(this, 55);
             }
         };
@@ -218,7 +271,11 @@ public class KeyboardService extends InputMethodService {
 
     private void press(String tok) {
         InputConnection ic = getCurrentInputConnection();
+        if (snipMode && snipKey(tok)) return;
         switch (tok) {
+            case "SNIP": toggleSnip(); return;
+            case "SNIPSAVE": saveSnip(ic); return;
+            case "IMG": pickImage(); return;
             case "SHIFT": {
                 long now = System.currentTimeMillis();
                 if (now - lastShiftTap < 350) { caps = true; shift = false; }
@@ -246,6 +303,107 @@ public class KeyboardService extends InputMethodService {
                 ic.commitText(ch, 1);
                 if (shift && !caps) { shift = false; render(); }
         }
+    }
+
+    /* ---------- snippets (title + content) ---------- */
+
+    private void toggleSnip() {
+        snipMode = !snipMode;
+        query = "";
+        if (snipPanel != null) snipPanel.setVisibility(snipMode ? View.VISIBLE : View.GONE);
+        refreshSnips();
+    }
+
+    private void backQuery() {
+        if (!query.isEmpty()) { query = query.substring(0, query.length() - 1); refreshSnips(); }
+    }
+
+    /** While the snippet panel is open, typing goes to the search box instead of the field. */
+    private boolean snipKey(String tok) {
+        switch (tok) {
+            case "BACK": backQuery(); return true;
+            case "SPACE": query += " "; refreshSnips(); return true;
+            case "ENTER": return true;
+            default:
+                if (tok.length() != 1) return false;
+                String ch = (layer.equals("abc") && (shift || caps)) ? tok.toUpperCase() : tok;
+                query += ch;
+                if (shift && !caps) { shift = false; render(); }
+                refreshSnips();
+                return true;
+        }
+    }
+
+    private void refreshSnips() {
+        if (snipList == null || queryView == null) return;
+        if (query.isEmpty()) { queryView.setText("Search title..."); queryView.setTextColor(0xFF8A90A0); }
+        else { queryView.setText(query); queryView.setTextColor(Color.WHITE); }
+        snipList.removeAllViews();
+        if (!snipMode) return;
+        String q = query.trim().toLowerCase();
+        List<String[]> all = Snippets.load(this);
+        int shown = 0;
+        for (final String[] sn : all) {
+            if (!q.isEmpty() && !sn[0].toLowerCase().contains(q) && !sn[1].toLowerCase().contains(q)) continue;
+            shown++;
+            TextView row = new TextView(this);
+            String prev = sn[1].replace('\n', ' ');
+            if (prev.length() > 50) prev = prev.substring(0, 50) + "...";
+            row.setText(sn[0] + "  -  " + prev);
+            row.setSingleLine(true);
+            row.setTextColor(Color.WHITE);
+            row.setTextSize(15);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), 0, dp(10), 0);
+            setBg(row, KEY);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            row.setOnClickListener(v -> {
+                InputConnection ic = getCurrentInputConnection();
+                if (ic != null) ic.commitText(sn[1], 1);
+                toggleSnip();
+            });
+            snipList.addView(row, lp);
+        }
+        if (shown == 0) {
+            TextView none = new TextView(this);
+            none.setText(all.isEmpty()
+                    ? "No snippets yet. Type the content in the field, open this panel, type a title and tap Save. Or add them in the keyboard app."
+                    : "No match");
+            none.setTextColor(0xFF8A90A0);
+            none.setTextSize(13);
+            none.setPadding(dp(10), dp(6), dp(10), dp(6));
+            snipList.addView(none);
+        }
+    }
+
+    private void saveSnip(InputConnection ic) {
+        String text = fieldText(ic);
+        if (text.trim().isEmpty()) { toast("Type the content in the text field first"); return; }
+        String title = query.trim();
+        if (title.isEmpty()) {
+            title = text.trim().replace('\n', ' ');
+            if (title.length() > 25) title = title.substring(0, 25);
+        }
+        Snippets.add(this, title, text);
+        query = "";
+        refreshSnips();
+        toast("Saved");
+    }
+
+    private void pickImage() {
+        Intent i = new Intent(this, ImagePickActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+    }
+
+    private String fieldText(InputConnection ic) {
+        if (ic == null) return "";
+        CharSequence sel = ic.getSelectedText(0);
+        if (sel != null && sel.length() > 0) return sel.toString();
+        CharSequence b = ic.getTextBeforeCursor(100000, 0);
+        CharSequence a = ic.getTextAfterCursor(100000, 0);
+        return (b == null ? "" : b.toString()) + (a == null ? "" : a.toString());
     }
 
     private void enter(InputConnection ic) {
