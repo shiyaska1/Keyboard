@@ -15,7 +15,6 @@ import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.app.AlertDialog;
 import android.widget.Button;
-import android.widget.CheckBox;
 import java.util.List;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -102,14 +101,6 @@ public class MainActivity extends Activity {
         TextView note = label("Mic key on the keyboard: tap to start, tap again to stop and type the text.", 13, false);
         note.setGravity(Gravity.START);
         col.addView(note);
-
-        col.addView(label("Image to Base64 (the picture key on the keyboard)", 16, true));
-        final CheckBox prefix = new CheckBox(this);
-        prefix.setText("Add the data:image/...;base64, prefix");
-        prefix.setChecked(getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("dataUri", true));
-        prefix.setOnCheckedChangeListener((b, on) ->
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("dataUri", on).apply());
-        col.addView(prefix);
 
         col.addView(label("Saved snippets (title + content)", 16, true));
         final EditText titleField = new EditText(this);

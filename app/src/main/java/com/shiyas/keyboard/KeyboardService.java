@@ -67,12 +67,6 @@ public class KeyboardService extends InputMethodService {
     private File recFile;
     private boolean recording, busy;
 
-    static void deliver(final String s) {
-        final KeyboardService k = instance;
-        if (k == null) return;
-        k.ui.postDelayed(() -> k.commitLong(s), 600);
-    }
-
     private void commitLong(String s) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) { toast("Tap a text field first"); return; }
@@ -133,7 +127,6 @@ public class KeyboardService extends InputMethodService {
         if (recording) setBg(micKey, REC);
         tools.addView(micKey);
         tools.addView(makeKey("SNIP", "\uD83D\uDCDD", 0.8f, true));
-        tools.addView(makeKey("IMG", "\uD83D\uDDBC", 0.8f, true));
         tools.addView(makeKey("GLOBE", "\uD83C\uDF10", 0.8f, true));
 
         voiceRow = new LinearLayout(this);
@@ -148,6 +141,7 @@ public class KeyboardService extends InputMethodService {
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 5f);
         vlp.setMargins(dp(2), dp(2), dp(2), dp(2));
         voiceRow.addView(voiceText, vlp);
+        voiceRow.addView(makeKey("VAPPLY", "Apply", 1.3f, true));
         voiceRow.addView(makeKey("VDISCARD", "\\u2715", 0.7f, true));
         root.addView(voiceRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 44 : 58)));
         updateVoice(false);
@@ -297,12 +291,15 @@ public class KeyboardService extends InputMethodService {
             commitLong(v);
             return;
         }
+        if (tok.equals("VAPPLY")) {
+            if (pendingVoice != null) { String v = pendingVoice; pendingVoice = null; updateVoice(true); commitLong(v); }
+            return;
+        }
         if (tok.equals("VDISCARD")) { pendingVoice = null; updateVoice(true); return; }
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
             case "SNIP": toggleSnip(); return;
             case "SNIPSAVE": saveSnip(ic); return;
-            case "IMG": pickImage(); return;
             case "SHIFT": {
                 long now = System.currentTimeMillis();
                 if (now - lastShiftTap < 350) { caps = true; shift = false; }
@@ -337,7 +334,7 @@ public class KeyboardService extends InputMethodService {
     private void updateVoice(boolean rerender) {
         if (voiceRow == null) return;
         voiceRow.setVisibility(pendingVoice == null ? View.GONE : View.VISIBLE);
-        if (pendingVoice != null) voiceText.setText("\uD83C\uDFA4 " + pendingVoice + "   [Enter = insert]");
+        if (pendingVoice != null) voiceText.setText("\uD83C\uDFA4 " + pendingVoice + "   [Apply / Enter = insert]");
         if (rerender && keysArea != null) render();
     }
 
@@ -423,12 +420,6 @@ public class KeyboardService extends InputMethodService {
         query = "";
         refreshSnips();
         toast("Saved");
-    }
-
-    private void pickImage() {
-        Intent i = new Intent(this, ImagePickActivity.class);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(i);
     }
 
     private String fieldText(InputConnection ic) {
