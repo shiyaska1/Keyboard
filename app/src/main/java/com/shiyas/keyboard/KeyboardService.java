@@ -58,6 +58,9 @@ public class KeyboardService extends InputMethodService {
     private LinearLayout snipPanel, snipList;
     private TextView queryView;
     private boolean snipMode;
+    private String pendingVoice;
+    private LinearLayout voiceRow;
+    private TextView voiceText;
     private String query = "";
 
     private MediaRecorder recorder;
@@ -133,6 +136,22 @@ public class KeyboardService extends InputMethodService {
         tools.addView(makeKey("IMG", "\uD83D\uDDBC", 0.8f, true));
         tools.addView(makeKey("GLOBE", "\uD83C\uDF10", 0.8f, true));
 
+        voiceRow = new LinearLayout(this);
+        voiceRow.setOrientation(LinearLayout.HORIZONTAL);
+        voiceText = new TextView(this);
+        voiceText.setTextSize(14);
+        voiceText.setTextColor(Color.WHITE);
+        voiceText.setMaxLines(3);
+        voiceText.setGravity(Gravity.CENTER_VERTICAL);
+        voiceText.setPadding(dp(10), dp(4), dp(10), dp(4));
+        setBg(voiceText, 0xFF14301F);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 5f);
+        vlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        voiceRow.addView(voiceText, vlp);
+        voiceRow.addView(makeKey("VDISCARD", "\\u2715", 0.7f, true));
+        root.addView(voiceRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 44 : 58)));
+        updateVoice(false);
+
         snipPanel = new LinearLayout(this);
         snipPanel.setOrientation(LinearLayout.VERTICAL);
         snipPanel.setVisibility(snipMode ? View.VISIBLE : View.GONE);
@@ -200,7 +219,7 @@ public class KeyboardService extends InputMethodService {
             case "SHIFT": return caps ? "⇪" : "⇧";
             case "BACK": return "⌫";
             case "SPACE": return "";
-            case "ENTER": return "↵";
+            case "ENTER": return pendingVoice != null ? "\u2713" : "\u21B5";
             case "NUM": return "?123";
             case "SYM": return "=\\<";
             case "ABC": return "ABC";
@@ -271,6 +290,14 @@ public class KeyboardService extends InputMethodService {
 
     private void press(String tok) {
         InputConnection ic = getCurrentInputConnection();
+        if (tok.equals("ENTER") && pendingVoice != null) {      // voice text goes into the field only on Enter
+            String v = pendingVoice;
+            pendingVoice = null;
+            updateVoice(true);
+            commitLong(v);
+            return;
+        }
+        if (tok.equals("VDISCARD")) { pendingVoice = null; updateVoice(true); return; }
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
             case "SNIP": toggleSnip(); return;
@@ -306,6 +333,13 @@ public class KeyboardService extends InputMethodService {
     }
 
     /* ---------- snippets (title + content) ---------- */
+
+    private void updateVoice(boolean rerender) {
+        if (voiceRow == null) return;
+        voiceRow.setVisibility(pendingVoice == null ? View.GONE : View.VISIBLE);
+        if (pendingVoice != null) voiceText.setText("\uD83C\uDFA4 " + pendingVoice + "   [Enter = insert]");
+        if (rerender && keysArea != null) render();
+    }
 
     private void toggleSnip() {
         snipMode = !snipMode;
@@ -524,7 +558,8 @@ public class KeyboardService extends InputMethodService {
                 if (er != null) { toast(er); return; }
                 InputConnection ic = getCurrentInputConnection();
                 if (t == null || t.isEmpty()) { toast("No speech found"); return; }
-                if (ic != null) ic.commitText(t, 1);
+                pendingVoice = pendingVoice == null ? t : pendingVoice + " " + t;
+                updateVoice(true);
             });
         }).start();
     }
