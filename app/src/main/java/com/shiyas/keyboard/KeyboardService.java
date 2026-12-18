@@ -275,7 +275,7 @@ public class KeyboardService extends InputMethodService {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weight);
         lp.setMargins(dp(2), dp(2), dp(2), dp(2));
         t.setLayoutParams(lp);
-        if (token.equals("CAM")) {          // tap = photo, hold = record video, release = stop and save
+        if (token.equals("CAM")) {          // tap = photo, long press = start video, tap again = stop and save
             final boolean[] fired = new boolean[1];
             final Runnable lp2 = () -> { fired[0] = true; if (!vrecording) toggleVideo(); };
             t.setOnTouchListener((v, e) -> {
@@ -289,13 +289,11 @@ public class KeyboardService extends InputMethodService {
                     case MotionEvent.ACTION_UP:
                         ui.removeCallbacks(lp2);
                         v.setAlpha(1f);
-                        if (fired[0]) { if (vrecording) stopVideo(); }       // released = stop and save
-                        else press("CAM");
+                        if (!fired[0]) { if (vrecording) stopVideo(); else press("CAM"); }   // tap while recording = stop
                         return true;
                     case MotionEvent.ACTION_CANCEL:
                         ui.removeCallbacks(lp2);
                         v.setAlpha(1f);
-                        if (fired[0] && vrecording) stopVideo();
                         return true;
                     default:
                         return true;
@@ -632,11 +630,13 @@ public class KeyboardService extends InputMethodService {
             vrec.setProfile(android.media.CamcorderProfile.get(id, q));
             vrec.setOrientationHint(ci.orientation);
             vrec.setOutputFile(vfile.getAbsolutePath());
+            vrec.setOnErrorListener((mr, what, extra) -> ui.post(() -> { if (vrecording) { toast("Video error " + what); stopVideo(); } }));
+            vrec.setOnInfoListener((mr, what, extra) -> { });
             vrec.prepare();
             vrec.start();
             vrecording = true;
             if (camKey != null) setBg(camKey, REC);
-            toast("Recording... release the key to stop");
+            toast("Recording... tap the camera key to stop");
         } catch (Exception e) {
             releaseVideo();
             toast("Could not start the video");
