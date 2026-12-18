@@ -617,6 +617,7 @@ public class KeyboardService extends InputMethodService {
                 if (ci.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_BACK) { id = i; break; }
             }
             vcam = android.hardware.Camera.open(id);
+            if (Build.VERSION.SDK_INT >= 17) { try { vcam.enableShutterSound(false); } catch (Exception ignored) { } }
             vcam.setPreviewTexture(new android.graphics.SurfaceTexture(11));    // hidden, nothing is shown
             vcam.startPreview();
             vcam.unlock();

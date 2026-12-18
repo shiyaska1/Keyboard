@@ -57,6 +57,7 @@ public class SnapActivity extends Activity {
                 if (ci.facing == Camera.CameraInfo.CAMERA_FACING_BACK) { id = i; break; }
             }
             cam = Camera.open(id);
+            if (Build.VERSION.SDK_INT >= 17) { try { cam.enableShutterSound(false); } catch (Exception ignored) { } }
             cam.setPreviewTexture(new SurfaceTexture(10));      // hidden preview, nothing is shown
             Camera.Parameters p = cam.getParameters();
             if (p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
@@ -77,7 +78,7 @@ public class SnapActivity extends Activity {
         if (cam == null || taken) return;
         taken = true;
         try {
-            cam.takePicture(null, null, new Camera.PictureCallback() {
+            cam.takePicture(new Camera.ShutterCallback() { @Override public void onShutter() { } }, null, new Camera.PictureCallback() {
                 @Override public void onPictureTaken(byte[] data, Camera c) {
                     String msg = save(data) ? "Photo saved to gallery" : "Could not save the photo";
                     Toast.makeText(SnapActivity.this, msg, Toast.LENGTH_SHORT).show();
