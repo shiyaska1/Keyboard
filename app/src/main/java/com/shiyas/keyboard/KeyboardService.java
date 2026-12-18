@@ -135,6 +135,7 @@ public class KeyboardService extends InputMethodService {
         tools.addView(micKey);
         tools.addView(makeKey("SNIP", "\uD83D\uDCDD", 0.8f, true));
         tools.addView(makeKey("PAD", "123", 0.9f, true));
+        tools.addView(makeKey("CAM", "\uD83D\uDCF7", 0.8f, true));
         tools.addView(makeKey("GLOBE", "\uD83C\uDF10", 0.8f, true));
 
         voiceRow = new LinearLayout(this);
@@ -338,6 +339,12 @@ public class KeyboardService extends InputMethodService {
             case "BACK": sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); return;
             case "SPACE": if (ic != null) ic.commitText(" ", 1); return;
             case "ENTER": enter(ic); return;
+            case "CAM": {
+                Intent ci = new Intent(this, SnapActivity.class);
+                ci.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(ci);
+                return;
+            }
             case "PAD": layer = layer.equals("pad") ? "abc" : "pad"; render(); return;
             case "NUM": layer = "num"; render(); return;
             case "SYM": layer = "sym"; render(); return;
