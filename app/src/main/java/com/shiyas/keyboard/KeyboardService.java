@@ -699,7 +699,7 @@ public class KeyboardService extends InputMethodService {
         if (busy) return;
         if (recording) { stopAndTranscribe(); return; }
         final String key = voiceKey();
-        if (key.isEmpty()) { toast("Add your " + (useGemini() ? "Gemini" : "AssemblyAI") + " key in the keyboard app"); openApp(); return; }
+        if (key.isEmpty()) { toast("Add your " + (prov().equals("gemini") ? "Gemini" : prov().equals("sarvam") ? "Sarvam" : "AssemblyAI") + " key in the keyboard app"); openApp(); return; }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             toast("Allow the microphone in the keyboard app");
             openApp();
@@ -748,7 +748,7 @@ public class KeyboardService extends InputMethodService {
         if (micKey != null) micKey.setText("…");
         new Thread(() -> {
             String text = null, err = null;
-            try { text = useGemini() ? transcribeGemini(f, key) : transcribe(f, key); } catch (Exception e) { err = e.getMessage(); }
+            try { String pv = prov(); text = pv.equals("sarvam") ? transcribeSarvam(f, key) : pv.equals("gemini") ? transcribeGemini(f, key) : transcribe(f, key); } catch (Exception e) { err = e.getMessage(); }
             final String t = text, er = err;
             ui.post(() -> {
                 busy = false;
@@ -763,13 +763,52 @@ public class KeyboardService extends InputMethodService {
         }).start();
     }
 
-    private boolean useGemini() {
-        return "gemini".equals(getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString(MainActivity.KEY_PROV, "asm"));
+    private String prov() {
+        return getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString(MainActivity.KEY_PROV, "sarvam");
     }
 
+    private boolean useGemini() { return prov().equals("gemini"); }
+
     private String voiceKey() {
-        return getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
-                .getString(useGemini() ? MainActivity.KEY_GEM : MainActivity.KEY_ASM, "");
+        String p = prov();
+        return getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString(
+                p.equals("gemini") ? MainActivity.KEY_GEM : p.equals("sarvam") ? MainActivity.KEY_SARVAM : MainActivity.KEY_ASM, "");
+    }
+
+    /** Sarvam AI speech-to-text (Malayalam, Hindi, English and other Indian languages; REST limit ~30 s). */
+    private String transcribeSarvam(File f, String key) throws Exception {
+        String boundary = "----rp" + System.currentTimeMillis();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String[][] fields = {{"model", "saarika:v2.5"}, {"language_code", "unknown"}};
+        for (String[] kv : fields)
+            out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + kv[0] + "\"\r\n\r\n" + kv[1] + "\r\n").getBytes("UTF-8"));
+        out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.aac\"\r\n"
+                + "Content-Type: audio/aac\r\n\r\n").getBytes("UTF-8"));
+        out.write(readAll(f));
+        out.write(("\r\n--" + boundary + "--\r\n").getBytes("UTF-8"));
+        HttpURLConnection c = (HttpURLConnection) new URL("https://api.sarvam.ai/speech-to-text").openConnection();
+        c.setRequestMethod("POST");
+        c.setConnectTimeout(20000);
+        c.setReadTimeout(90000);
+        c.setRequestProperty("api-subscription-key", key);
+        c.setRequestProperty("content-type", "multipart/form-data; boundary=" + boundary);
+        c.setDoOutput(true);
+        try (OutputStream o = c.getOutputStream()) { o.write(out.toByteArray()); }
+        int code = c.getResponseCode();
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        String resp = "";
+        if (in != null) {
+            try (ByteArrayOutputStream ro = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) ro.write(buf, 0, n);
+                resp = ro.toString("UTF-8");
+            }
+        }
+        if (code == 401 || code == 403) throw new IOException("Sarvam rejected the API key");
+        if (code == 429) throw new IOException("Sarvam limit reached, try later");
+        if (code >= 400) throw new IOException("Sarvam error " + code + (resp.length() < 120 ? " " + resp : ""));
+        return new JSONObject(resp).optString("transcript", "").trim();
     }
 
     private static final String[] GEM_MODELS = {"gemini-3.5-flash", "gemini-3.5-flash-lite",

@@ -27,9 +27,10 @@ public class MainActivity extends Activity {
     static final String PREFS = "kb";
     static final String KEY_ASM = "asmKey";
     static final String KEY_GEM = "gemKey";
+    static final String KEY_SARVAM = "sarvamKey";
     static final String KEY_PROV = "voiceProv";
 
-    private EditText keyField, gemField;
+    private EditText keyField, gemField, sarvamField;
     private LinearLayout snipHolder;
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
@@ -95,11 +96,23 @@ public class MainActivity extends Activity {
         final android.widget.RadioButton rGem = new android.widget.RadioButton(this);
         rGem.setText("Gemini");
         rGem.setId(102);
+        final android.widget.RadioButton rSar = new android.widget.RadioButton(this);
+        rSar.setText("Sarvam (Malayalam, Hindi, English...)");
+        rSar.setId(103);
+        rg.addView(rSar);
         rg.addView(rAsm);
         rg.addView(rGem);
-        String prov = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_PROV, "asm");
-        rg.check("gemini".equals(prov) ? 102 : 101);
+        String prov = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_PROV, "sarvam");
+        rg.check("gemini".equals(prov) ? 102 : "asm".equals(prov) ? 101 : 103);
         col.addView(rg);
+
+        col.addView(label("Sarvam API key", 14, true));
+        sarvamField = new EditText(this);
+        sarvamField.setHint("Paste your Sarvam key");
+        sarvamField.setSingleLine(true);
+        sarvamField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        sarvamField.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_SARVAM, ""));
+        col.addView(sarvamField);
 
         col.addView(label("AssemblyAI API key", 14, true));
         keyField = new EditText(this);
@@ -121,7 +134,9 @@ public class MainActivity extends Activity {
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .putString(KEY_ASM, keyField.getText().toString().trim())
                     .putString(KEY_GEM, gemField.getText().toString().trim())
-                    .putString(KEY_PROV, rg.getCheckedRadioButtonId() == 102 ? "gemini" : "asm").apply();
+                    .putString(KEY_SARVAM, sarvamField.getText().toString().trim())
+                    .putString(KEY_PROV, rg.getCheckedRadioButtonId() == 102 ? "gemini"
+                            : rg.getCheckedRadioButtonId() == 101 ? "asm" : "sarvam").apply();
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
         }));
 
