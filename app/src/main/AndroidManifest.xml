@@ -22,6 +22,17 @@
         </activity>
 
         <activity
+            android:name=".TypePadActivity"
+            android:exported="true"
+            android:label="@string/typepad_name"
+            android:windowSoftInputMode="stateVisible|adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".SnapActivity"
             android:exported="false"
             android:excludeFromRecents="true"
