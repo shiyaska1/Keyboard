@@ -10,6 +10,8 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Handler;
@@ -48,6 +50,9 @@ public class KeyboardService extends InputMethodService {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout keysArea;
     private TextView micKey, camKey;
+    private LinearLayout vhistPanel, vhistList;
+    private boolean vhistMode;
+    private MediaPlayer vPlayer;
     private String layer = "abc";
     private boolean shift, caps, land;
     private long lastShiftTap;
@@ -112,6 +117,7 @@ public class KeyboardService extends InputMethodService {
         releaseRecorder();
         if (vrecording) { try { vrec.stop(); } catch (RuntimeException ignored) { } }
         releaseVideo();
+        if (vPlayer != null) { try { vPlayer.release(); } catch (Exception ignored) { } vPlayer = null; }
         if (instance == this) instance = null;
         super.onDestroy();
     }
@@ -135,6 +141,7 @@ public class KeyboardService extends InputMethodService {
         micKey = makeKey("MIC", "🎤", 1f, true);
         if (recording) setBg(micKey, REC);
         tools.addView(micKey);
+        tools.addView(makeKey("VHIST", "\uD83D\uDCC2", 0.8f, true));
         tools.addView(makeKey("SNIP", "\uD83D\uDCDD", 0.8f, true));
         tools.addView(makeKey("PAD", "123", 0.9f, true));
         camKey = makeKey("CAM", "\uD83D\uDCF7", 0.8f, true);
@@ -198,6 +205,29 @@ public class KeyboardService extends InputMethodService {
         snipPanel.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 100)));
         root.addView(snipPanel);
         refreshSnips();
+
+        vhistPanel = new LinearLayout(this);
+        vhistPanel.setOrientation(LinearLayout.VERTICAL);
+        vhistPanel.setVisibility(vhistMode ? View.VISIBLE : View.GONE);
+        LinearLayout vtop = new LinearLayout(this);
+        vtop.setOrientation(LinearLayout.HORIZONTAL);
+        TextView vtitle = new TextView(this);
+        vtitle.setText("Saved recordings (last 10)");
+        vtitle.setTextColor(Color.WHITE);
+        vtitle.setTextSize(13);
+        vtitle.setGravity(Gravity.CENTER_VERTICAL);
+        vtitle.setPadding(dp(10), 0, dp(10), 0);
+        LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        vtop.addView(vtitle, vtlp);
+        vtop.addView(makeKey("VHIST", "\u2715", 0.6f, true));
+        vhistPanel.addView(vtop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
+        ScrollView vsv = new ScrollView(this);
+        vhistList = new LinearLayout(this);
+        vhistList.setOrientation(LinearLayout.VERTICAL);
+        vsv.addView(vhistList);
+        vhistPanel.addView(vsv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 100)));
+        root.addView(vhistPanel);
+        refreshVhist();
 
         keysArea = new LinearLayout(this);
         keysArea.setOrientation(LinearLayout.VERTICAL);
@@ -355,6 +385,7 @@ public class KeyboardService extends InputMethodService {
         if (tok.equals("VDISCARD")) { pendingVoice = null; updateVoice(true); return; }
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
+            case "VHIST": toggleVhist(); return;
             case "SNIP": toggleSnip(); return;
             case "SNIPSAVE": saveSnip(ic); return;
             case "SHIFT": {
@@ -391,6 +422,95 @@ public class KeyboardService extends InputMethodService {
                 ic.commitText(ch, 1);
                 if (shift && !caps) { shift = false; render(); }
         }
+    }
+
+    /* ---------- saved voice recordings (last 10) ---------- */
+
+    private void toggleVhist() {
+        vhistMode = !vhistMode;
+        if (vhistPanel != null) vhistPanel.setVisibility(vhistMode ? View.VISIBLE : View.GONE);
+        refreshVhist();
+    }
+
+    private TextView smallBtn(String label) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextColor(Color.WHITE);
+        t.setGravity(Gravity.CENTER);
+        t.setTextSize(15);
+        setBg(t, SPECIAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(42), dp(36));
+        lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private void refreshVhist() {
+        if (vhistList == null) return;
+        vhistList.removeAllViews();
+        if (!vhistMode) return;
+        List<String[]> all = VoiceHistory.load(this);
+        if (all.isEmpty()) {
+            TextView none = new TextView(this);
+            none.setText("No saved recordings yet. Each voice typing recording is kept here automatically.");
+            none.setTextColor(0xFF8A90A0);
+            none.setTextSize(13);
+            none.setPadding(dp(10), dp(6), dp(10), dp(6));
+            vhistList.addView(none);
+            return;
+        }
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("dd MMM, HH:mm:ss", java.util.Locale.getDefault());
+        for (final String[] e : all) {
+            final String name = e[0];
+            long when = 0;
+            try { when = Long.parseLong(e[1]); } catch (Exception ignored) { }
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView ts = new TextView(this);
+            ts.setText(fmt.format(new java.util.Date(when)));
+            ts.setTextColor(Color.WHITE);
+            ts.setTextSize(13);
+            ts.setPadding(dp(10), 0, dp(6), 0);
+            setBg(ts, KEY);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            row.addView(ts, tlp);
+            TextView play = smallBtn("▶");
+            TextView retry = smallBtn("⟳");
+            TextView del = smallBtn("✕");
+            play.setOnClickListener(v -> playVoice(name));
+            retry.setOnClickListener(v -> retryVoice(name));
+            del.setOnClickListener(v -> { VoiceHistory.remove(this, name); refreshVhist(); });
+            row.addView(play);
+            row.addView(retry);
+            row.addView(del);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+            rlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            vhistList.addView(row, rlp);
+        }
+    }
+
+    private void playVoice(String name) {
+        try {
+            if (vPlayer != null) { vPlayer.release(); vPlayer = null; }
+            File f = new File(VoiceHistory.dir(this), name);
+            if (!f.exists()) { toast("Recording missing"); return; }
+            vPlayer = new MediaPlayer();
+            vPlayer.setDataSource(f.getAbsolutePath());
+            vPlayer.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            vPlayer.setOnCompletionListener(mp -> { mp.release(); if (vPlayer == mp) vPlayer = null; });
+            vPlayer.prepare();
+            vPlayer.start();
+        } catch (Exception e) {
+            toast("Could not play the recording");
+        }
+    }
+
+    private void retryVoice(String name) {
+        if (busy) { toast("Please wait"); return; }
+        File f = new File(VoiceHistory.dir(this), name);
+        if (!f.exists()) { toast("Recording missing"); return; }
+        transcribeFileAsync(f);
     }
 
     /* ---------- snippets (title + content) ---------- */
@@ -729,7 +849,7 @@ public class KeyboardService extends InputMethodService {
         if (busy) return;
         if (recording) { stopAndTranscribe(); return; }
         final String key = voiceKey();
-        if (key.isEmpty()) { toast("Add your " + (prov().equals("gemini") ? "Gemini" : prov().equals("sarvam") ? "Sarvam" : "AssemblyAI") + " key in the keyboard app"); openApp(); return; }
+        if (key.isEmpty()) { toast("Add your " + providerLabel() + " key in the keyboard app"); openApp(); return; }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             toast("Allow the microphone in the keyboard app");
             openApp();
@@ -772,8 +892,21 @@ public class KeyboardService extends InputMethodService {
             toast("Recording too short");
             return;
         }
+        // Keep the recording BEFORE sending it, so a failed/unwanted transcription never means speaking again.
+        File saved = VoiceHistory.add(this, recFile);
+        refreshVhist();
+        transcribeFileAsync(saved != null ? saved : recFile);
+    }
+
+    private String providerLabel() {
+        String p = prov();
+        return p.equals("gemini") ? "Gemini" : p.equals("sarvam") ? "Sarvam" : "AssemblyAI";
+    }
+
+    private void transcribeFileAsync(File f) {
         final String key = voiceKey();
-        final File f = recFile;
+        if (key.isEmpty()) { toast("Add your " + providerLabel() + " key in the keyboard app"); openApp(); return; }
+        if (busy) { toast("Please wait"); return; }
         busy = true;
         if (micKey != null) micKey.setText("…");
         new Thread(() -> {
@@ -784,7 +917,6 @@ public class KeyboardService extends InputMethodService {
                 busy = false;
                 if (micKey != null) micKey.setText("🎤");
                 if (er != null) { toast(er); return; }
-                InputConnection ic = getCurrentInputConnection();
                 if (t == null || t.isEmpty()) { toast("No speech found"); return; }
                 pendingVoice = pendingVoice == null ? t : pendingVoice + " " + t;
                 vCursor = pendingVoice.length();
@@ -796,8 +928,6 @@ public class KeyboardService extends InputMethodService {
     private String prov() {
         return getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString(MainActivity.KEY_PROV, "sarvam");
     }
-
-    private boolean useGemini() { return prov().equals("gemini"); }
 
     private String voiceKey() {
         String p = prov();
