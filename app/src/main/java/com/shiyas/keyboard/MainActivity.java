@@ -26,8 +26,10 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
     static final String PREFS = "kb";
     static final String KEY_ASM = "asmKey";
+    static final String KEY_GEM = "gemKey";
+    static final String KEY_PROV = "voiceProv";
 
-    private EditText keyField;
+    private EditText keyField, gemField;
     private LinearLayout snipHolder;
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
@@ -85,16 +87,41 @@ public class MainActivity extends Activity {
             }
         }));
 
-        col.addView(label("4. AssemblyAI API key (voice transcribe)", 16, true));
+        col.addView(label("4. Voice transcribe: choose the API", 16, true));
+        final android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
+        final android.widget.RadioButton rAsm = new android.widget.RadioButton(this);
+        rAsm.setText("AssemblyAI");
+        rAsm.setId(101);
+        final android.widget.RadioButton rGem = new android.widget.RadioButton(this);
+        rGem.setText("Gemini");
+        rGem.setId(102);
+        rg.addView(rAsm);
+        rg.addView(rGem);
+        String prov = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_PROV, "asm");
+        rg.check("gemini".equals(prov) ? 102 : 101);
+        col.addView(rg);
+
+        col.addView(label("AssemblyAI API key", 14, true));
         keyField = new EditText(this);
         keyField.setHint("Paste your AssemblyAI key");
         keyField.setSingleLine(true);
         keyField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         keyField.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_ASM, ""));
         col.addView(keyField);
-        col.addView(button("Save key", v -> {
+
+        col.addView(label("Gemini API key", 14, true));
+        gemField = new EditText(this);
+        gemField.setHint("Paste your Gemini key");
+        gemField.setSingleLine(true);
+        gemField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        gemField.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GEM, ""));
+        col.addView(gemField);
+
+        col.addView(button("Save", v -> {
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                    .putString(KEY_ASM, keyField.getText().toString().trim()).apply();
+                    .putString(KEY_ASM, keyField.getText().toString().trim())
+                    .putString(KEY_GEM, gemField.getText().toString().trim())
+                    .putString(KEY_PROV, rg.getCheckedRadioButtonId() == 102 ? "gemini" : "asm").apply();
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
         }));
 

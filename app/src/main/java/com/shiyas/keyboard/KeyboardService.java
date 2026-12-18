@@ -97,7 +97,12 @@ public class KeyboardService extends InputMethodService {
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
         editor = info;
-        if (!restarting) { layer = "abc"; shift = false; caps = false; }
+        if (!restarting) {
+            int cls = info == null ? 0 : (info.inputType & InputType.TYPE_MASK_CLASS);
+            boolean numeric = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
+                    || cls == InputType.TYPE_CLASS_DATETIME;
+            layer = numeric ? "pad" : "abc"; shift = false; caps = false;
+        }
         if (keysArea != null) render();
     }
 
@@ -129,6 +134,7 @@ public class KeyboardService extends InputMethodService {
         if (recording) setBg(micKey, REC);
         tools.addView(micKey);
         tools.addView(makeKey("SNIP", "\uD83D\uDCDD", 0.8f, true));
+        tools.addView(makeKey("PAD", "123", 0.9f, true));
         tools.addView(makeKey("GLOBE", "\uD83C\uDF10", 0.8f, true));
 
         voiceRow = new LinearLayout(this);
@@ -199,6 +205,8 @@ public class KeyboardService extends InputMethodService {
     private String[] rowsFor() {
         String digits = "1 2 3 4 5 6 7 8 9 0";
         switch (layer) {
+            case "pad":
+                return new String[]{"1 2 3 BACK", "4 5 6 +", "7 8 9 -", "ABC , 0 . ENTER"};
             case "num":
                 return new String[]{digits, "@ # ₹ _ & - + ( ) /", "SYM * \" ' : ; ! ? BACK", "ABC , SPACE . ENTER"};
             case "sym":
@@ -211,7 +219,7 @@ public class KeyboardService extends InputMethodService {
 
     private void render() {
         keysArea.removeAllViews();
-        int h = dp(land ? 38 : 48);
+        int h = layer.equals("pad") ? dp(land ? 44 : 60) : dp(land ? 38 : 48);
         for (String row : rowsFor()) {
             LinearLayout r = new LinearLayout(this);
             r.setOrientation(LinearLayout.HORIZONTAL);
@@ -254,7 +262,7 @@ public class KeyboardService extends InputMethodService {
         t.setText(label);
         t.setGravity(Gravity.CENTER);
         t.setTextColor(Color.WHITE);
-        t.setTextSize(tool ? 14 : (land ? 17 : 20));
+        t.setTextSize(tool ? 14 : (layer.equals("pad") ? 26 : (land ? 17 : 20)));
         boolean special = tool || token.length() > 1;
         int color = special ? SPECIAL : KEY;
         if (token.equals("ENTER") || (token.equals("SHIFT") && (shift || caps))) color = ACCENT;
@@ -330,6 +338,7 @@ public class KeyboardService extends InputMethodService {
             case "BACK": sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); return;
             case "SPACE": if (ic != null) ic.commitText(" ", 1); return;
             case "ENTER": enter(ic); return;
+            case "PAD": layer = layer.equals("pad") ? "abc" : "pad"; render(); return;
             case "NUM": layer = "num"; render(); return;
             case "SYM": layer = "sym"; render(); return;
             case "ABC": layer = "abc"; render(); return;
@@ -549,19 +558,18 @@ public class KeyboardService extends InputMethodService {
     private void toggleMic() {
         if (busy) return;
         if (recording) { stopAndTranscribe(); return; }
-        final String key = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
-                .getString(MainActivity.KEY_ASM, "");
-        if (key.isEmpty()) { toast("Add your AssemblyAI key in the keyboard app"); openApp(); return; }
+        final String key = voiceKey();
+        if (key.isEmpty()) { toast("Add your " + (useGemini() ? "Gemini" : "AssemblyAI") + " key in the keyboard app"); openApp(); return; }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             toast("Allow the microphone in the keyboard app");
             openApp();
             return;
         }
         try {
-            recFile = new File(getCacheDir(), "voice.m4a");
+            recFile = new File(getCacheDir(), "voice.aac");
             recorder = new MediaRecorder();
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS);
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
             recorder.setAudioSamplingRate(16000);
             recorder.setAudioEncodingBitRate(64000);
@@ -594,14 +602,13 @@ public class KeyboardService extends InputMethodService {
             toast("Recording too short");
             return;
         }
-        final String key = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
-                .getString(MainActivity.KEY_ASM, "");
+        final String key = voiceKey();
         final File f = recFile;
         busy = true;
         if (micKey != null) micKey.setText("…");
         new Thread(() -> {
             String text = null, err = null;
-            try { text = transcribe(f, key); } catch (Exception e) { err = e.getMessage(); }
+            try { text = useGemini() ? transcribeGemini(f, key) : transcribe(f, key); } catch (Exception e) { err = e.getMessage(); }
             final String t = text, er = err;
             ui.post(() -> {
                 busy = false;
@@ -614,6 +621,67 @@ public class KeyboardService extends InputMethodService {
                 updateVoice(true);
             });
         }).start();
+    }
+
+    private boolean useGemini() {
+        return "gemini".equals(getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString(MainActivity.KEY_PROV, "asm"));
+    }
+
+    private String voiceKey() {
+        return getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                .getString(useGemini() ? MainActivity.KEY_GEM : MainActivity.KEY_ASM, "");
+    }
+
+    private static final String[] GEM_MODELS = {"gemini-3.5-flash", "gemini-3.5-flash-lite",
+            "gemini-flash-latest", "gemini-flash-lite-latest"};
+
+    /** Gemini: send the recording inline and ask for the exact spoken words (numbers as digits). */
+    private String transcribeGemini(File f, String key) throws Exception {
+        String b64 = android.util.Base64.encodeToString(readAll(f), android.util.Base64.NO_WRAP);
+        String prompt = "Transcribe this audio exactly as spoken, in the language spoken. "
+                + "Write phone numbers, prices and other numbers as digits (for example 0501234567 or 25.50). "
+                + "Output only the transcript text, nothing else. If there is no speech, output nothing.";
+        JSONObject req = new JSONObject().put("contents", new org.json.JSONArray().put(new JSONObject()
+                .put("parts", new org.json.JSONArray()
+                        .put(new JSONObject().put("text", prompt))
+                        .put(new JSONObject().put("inline_data", new JSONObject()
+                                .put("mime_type", "audio/aac").put("data", b64))))));
+        byte[] body = req.toString().getBytes("UTF-8");
+        String last = "Gemini error";
+        for (String model : GEM_MODELS) {
+            HttpURLConnection c = (HttpURLConnection) new URL(
+                    "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent").openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(20000);
+            c.setReadTimeout(90000);
+            c.setRequestProperty("x-goog-api-key", key);
+            c.setRequestProperty("content-type", "application/json");
+            c.setDoOutput(true);
+            try (OutputStream o = c.getOutputStream()) { o.write(body); }
+            int code = c.getResponseCode();
+            InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            String resp = "";
+            if (in != null) {
+                try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    resp = out.toString("UTF-8");
+                }
+            }
+            if (code == 404) { last = "Gemini model not available"; continue; }     // try the next model
+            if (code == 400 || code == 401 || code == 403) throw new IOException("Gemini rejected the key or request (" + code + ")");
+            if (code >= 400) throw new IOException("Gemini error " + code);
+            org.json.JSONArray cand = new JSONObject(resp).optJSONArray("candidates");
+            StringBuilder sb = new StringBuilder();
+            if (cand != null && cand.length() > 0) {
+                org.json.JSONArray parts = cand.getJSONObject(0).optJSONObject("content") == null ? null
+                        : cand.getJSONObject(0).getJSONObject("content").optJSONArray("parts");
+                if (parts != null) for (int i = 0; i < parts.length(); i++) sb.append(parts.getJSONObject(i).optString("text", ""));
+            }
+            return sb.toString().trim();
+        }
+        throw new IOException(last);
     }
 
     private String transcribe(File f, String key) throws Exception {
