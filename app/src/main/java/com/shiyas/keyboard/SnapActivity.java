@@ -42,6 +42,23 @@ public class SnapActivity extends Activity {
         else { Toast.makeText(this, "Camera permission needed", Toast.LENGTH_LONG).show(); finish(); }
     }
 
+    private int savedSysVol = -1;
+
+    private void muteSystemSound() {
+        android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        try {
+            savedSysVol = am.getStreamVolume(android.media.AudioManager.STREAM_SYSTEM);
+            am.setStreamVolume(android.media.AudioManager.STREAM_SYSTEM, 0, 0);
+        } catch (Exception ignored) { }
+    }
+
+    private void restoreSystemSound() {
+        android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am != null && savedSysVol >= 0) { try { am.setStreamVolume(android.media.AudioManager.STREAM_SYSTEM, savedSysVol, 0); } catch (Exception ignored) { } }
+        savedSysVol = -1;
+    }
+
     private void start() {
         if (getIntent().getBooleanExtra("permOnly", false)) {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -56,6 +73,7 @@ public class SnapActivity extends Activity {
                 Camera.getCameraInfo(i, ci);
                 if (ci.facing == Camera.CameraInfo.CAMERA_FACING_BACK) { id = i; break; }
             }
+            muteSystemSound();
             cam = Camera.open(id);
             if (Build.VERSION.SDK_INT >= 17) { try { cam.enableShutterSound(false); } catch (Exception ignored) { } }
             cam.setPreviewTexture(new SurfaceTexture(10));      // hidden preview, nothing is shown
@@ -80,6 +98,7 @@ public class SnapActivity extends Activity {
         try {
             cam.takePicture(new Camera.ShutterCallback() { @Override public void onShutter() { } }, null, new Camera.PictureCallback() {
                 @Override public void onPictureTaken(byte[] data, Camera c) {
+                    h.postDelayed(() -> restoreSystemSound(), 500);
                     save(data);
                     finish();
                 }

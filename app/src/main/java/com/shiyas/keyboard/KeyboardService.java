@@ -592,6 +592,32 @@ public class KeyboardService extends InputMethodService {
 
     /* ---------- hidden video recording (long press the camera key) ---------- */
 
+    private int savedSysVol = -1, savedSysVol2 = -1;
+
+    /** Some devices play a start/stop video "beep" through the system sound stream, separate from
+     *  the photo shutter click (which enableShutterSound handles). Silencing the stream for the
+     *  duration of the capture is the only general way to stop it app-side. */
+    private void muteSystemSound() {
+        android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        try {
+            savedSysVol = am.getStreamVolume(android.media.AudioManager.STREAM_SYSTEM);
+            am.setStreamVolume(android.media.AudioManager.STREAM_SYSTEM, 0, 0);
+        } catch (Exception ignored) { }
+        try {
+            savedSysVol2 = am.getStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION);
+            am.setStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION, 0, 0);
+        } catch (Exception ignored) { }
+    }
+
+    private void restoreSystemSound() {
+        android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        try { if (savedSysVol >= 0) am.setStreamVolume(android.media.AudioManager.STREAM_SYSTEM, savedSysVol, 0); } catch (Exception ignored) { }
+        try { if (savedSysVol2 >= 0) am.setStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION, savedSysVol2, 0); } catch (Exception ignored) { }
+        savedSysVol = savedSysVol2 = -1;
+    }
+
     private android.hardware.Camera vcam;
     private MediaRecorder vrec;
     private File vfile;
@@ -616,6 +642,7 @@ public class KeyboardService extends InputMethodService {
                 android.hardware.Camera.getCameraInfo(i, ci);
                 if (ci.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_BACK) { id = i; break; }
             }
+            muteSystemSound();
             vcam = android.hardware.Camera.open(id);
             if (Build.VERSION.SDK_INT >= 17) { try { vcam.enableShutterSound(false); } catch (Exception ignored) { } }
             vcam.setPreviewTexture(new android.graphics.SurfaceTexture(11));    // hidden, nothing is shown
@@ -635,10 +662,12 @@ public class KeyboardService extends InputMethodService {
             vrec.setOnInfoListener((mr, what, extra) -> { });
             vrec.prepare();
             vrec.start();
+            ui.postDelayed(this::restoreSystemSound, 700);     // past the start beep, keep system sound muted no longer than needed
             vrecording = true;
             if (camKey != null) setBg(camKey, REC);
             
         } catch (Exception e) {
+            restoreSystemSound();
             releaseVideo();
             toast("Could not start the video");
         }
@@ -653,9 +682,11 @@ public class KeyboardService extends InputMethodService {
     }
 
     private void stopVideo() {
+        muteSystemSound();
         boolean ok = true;
         try { vrec.stop(); } catch (RuntimeException e) { ok = false; }
         releaseVideo();
+        ui.postDelayed(this::restoreSystemSound, 700);
         if (!ok || vfile == null || !vfile.exists() || vfile.length() < 1000) { vfile.delete(); return; }
         final File f = vfile;
         
