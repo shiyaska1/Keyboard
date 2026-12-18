@@ -637,7 +637,7 @@ public class KeyboardService extends InputMethodService {
             vrec.start();
             vrecording = true;
             if (camKey != null) setBg(camKey, REC);
-            toast("Recording... tap the camera key to stop");
+            
         } catch (Exception e) {
             releaseVideo();
             toast("Could not start the video");
@@ -656,9 +656,9 @@ public class KeyboardService extends InputMethodService {
         boolean ok = true;
         try { vrec.stop(); } catch (RuntimeException e) { ok = false; }
         releaseVideo();
-        if (!ok || vfile == null || !vfile.exists() || vfile.length() < 1000) { toast("Video too short"); return; }
+        if (!ok || vfile == null || !vfile.exists() || vfile.length() < 1000) { vfile.delete(); return; }
         final File f = vfile;
-        toast("Saving video...");
+        
         new Thread(() -> {
             boolean saved = false;
             try {
@@ -690,7 +690,7 @@ public class KeyboardService extends InputMethodService {
             } catch (Exception ignored) { }
             f.delete();
             final boolean sv = saved;
-            ui.post(() -> toast(sv ? "Video saved to gallery" : "Could not save the video"));
+            
         }).start();
     }
 

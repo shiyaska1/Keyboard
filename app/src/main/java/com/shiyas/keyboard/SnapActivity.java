@@ -80,8 +80,7 @@ public class SnapActivity extends Activity {
         try {
             cam.takePicture(new Camera.ShutterCallback() { @Override public void onShutter() { } }, null, new Camera.PictureCallback() {
                 @Override public void onPictureTaken(byte[] data, Camera c) {
-                    String msg = save(data) ? "Photo saved to gallery" : "Could not save the photo";
-                    Toast.makeText(SnapActivity.this, msg, Toast.LENGTH_SHORT).show();
+                    save(data);
                     finish();
                 }
             });
