@@ -47,7 +47,7 @@ public class KeyboardService extends InputMethodService {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout keysArea;
-    private TextView micKey;
+    private TextView micKey, camKey;
     private String layer = "abc";
     private boolean shift, caps, land;
     private long lastShiftTap;
@@ -110,6 +110,8 @@ public class KeyboardService extends InputMethodService {
     public void onDestroy() {
         stopRepeat();
         releaseRecorder();
+        if (vrecording) { try { vrec.stop(); } catch (RuntimeException ignored) { } }
+        releaseVideo();
         if (instance == this) instance = null;
         super.onDestroy();
     }
@@ -135,7 +137,9 @@ public class KeyboardService extends InputMethodService {
         tools.addView(micKey);
         tools.addView(makeKey("SNIP", "\uD83D\uDCDD", 0.8f, true));
         tools.addView(makeKey("PAD", "123", 0.9f, true));
-        tools.addView(makeKey("CAM", "\uD83D\uDCF7", 0.8f, true));
+        camKey = makeKey("CAM", "\uD83D\uDCF7", 0.8f, true);
+        if (vrecording) setBg(camKey, REC);
+        tools.addView(camKey);
         tools.addView(makeKey("GLOBE", "\uD83C\uDF10", 0.8f, true));
 
         voiceRow = new LinearLayout(this);
@@ -271,6 +275,32 @@ public class KeyboardService extends InputMethodService {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weight);
         lp.setMargins(dp(2), dp(2), dp(2), dp(2));
         t.setLayoutParams(lp);
+        if (token.equals("CAM")) {          // tap = photo, long press = start / stop a video
+            final boolean[] fired = new boolean[1];
+            final Runnable lp2 = () -> { fired[0] = true; toggleVideo(); };
+            t.setOnTouchListener((v, e) -> {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        fired[0] = false;
+                        v.setAlpha(0.6f);
+                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        ui.postDelayed(lp2, 600);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        ui.removeCallbacks(lp2);
+                        v.setAlpha(1f);
+                        if (!fired[0]) { if (vrecording) toggleVideo(); else press("CAM"); }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        ui.removeCallbacks(lp2);
+                        v.setAlpha(1f);
+                        return true;
+                    default:
+                        return true;
+                }
+            });
+            return t;
+        }
         t.setOnTouchListener((v, e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -558,6 +588,107 @@ public class KeyboardService extends InputMethodService {
         Intent i = new Intent(this, MainActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(i);
+    }
+
+    /* ---------- hidden video recording (long press the camera key) ---------- */
+
+    private android.hardware.Camera vcam;
+    private MediaRecorder vrec;
+    private File vfile;
+    private boolean vrecording;
+
+    @SuppressWarnings("deprecation")
+    private void toggleVideo() {
+        if (vrecording) { stopVideo(); return; }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            toast("Allow camera and microphone");
+            Intent pi = new Intent(this, SnapActivity.class);
+            pi.putExtra("permOnly", true);
+            pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(pi);
+            return;
+        }
+        try {
+            int id = 0;
+            android.hardware.Camera.CameraInfo ci = new android.hardware.Camera.CameraInfo();
+            for (int i = 0; i < android.hardware.Camera.getNumberOfCameras(); i++) {
+                android.hardware.Camera.getCameraInfo(i, ci);
+                if (ci.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_BACK) { id = i; break; }
+            }
+            vcam = android.hardware.Camera.open(id);
+            vcam.setPreviewTexture(new android.graphics.SurfaceTexture(11));    // hidden, nothing is shown
+            vcam.startPreview();
+            vcam.unlock();
+            vfile = new File(getCacheDir(), "video.mp4");
+            vrec = new MediaRecorder();
+            vrec.setCamera(vcam);
+            vrec.setAudioSource(MediaRecorder.AudioSource.CAMCORDER);
+            vrec.setVideoSource(MediaRecorder.VideoSource.CAMERA);
+            int q = android.media.CamcorderProfile.hasProfile(id, android.media.CamcorderProfile.QUALITY_720P)
+                    ? android.media.CamcorderProfile.QUALITY_720P : android.media.CamcorderProfile.QUALITY_HIGH;
+            vrec.setProfile(android.media.CamcorderProfile.get(id, q));
+            vrec.setOrientationHint(ci.orientation);
+            vrec.setOutputFile(vfile.getAbsolutePath());
+            vrec.prepare();
+            vrec.start();
+            vrecording = true;
+            if (camKey != null) setBg(camKey, REC);
+            toast("Recording video - long press the camera key to stop");
+        } catch (Exception e) {
+            releaseVideo();
+            toast("Could not start the video");
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void releaseVideo() {
+        if (vrec != null) { try { vrec.release(); } catch (Exception ignored) { } vrec = null; }
+        if (vcam != null) { try { vcam.release(); } catch (Exception ignored) { } vcam = null; }
+        vrecording = false;
+        if (camKey != null) setBg(camKey, SPECIAL);
+    }
+
+    private void stopVideo() {
+        boolean ok = true;
+        try { vrec.stop(); } catch (RuntimeException e) { ok = false; }
+        releaseVideo();
+        if (!ok || vfile == null || !vfile.exists() || vfile.length() < 1000) { toast("Video too short"); return; }
+        final File f = vfile;
+        toast("Saving video...");
+        new Thread(() -> {
+            boolean saved = false;
+            try {
+                String name = "VID_" + System.currentTimeMillis() + ".mp4";
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, name);
+                v.put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+                File legacy = null;
+                android.net.Uri u;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    v.put(android.provider.MediaStore.Video.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_MOVIES + "/RedPencil");
+                    u = getContentResolver().insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v);
+                } else {
+                    File dir = new File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "RedPencil");
+                    dir.mkdirs();
+                    legacy = new File(dir, name);
+                    u = android.net.Uri.fromFile(legacy);
+                }
+                if (u != null) {
+                    try (InputStream in = new FileInputStream(f);
+                         OutputStream o = legacy != null ? new java.io.FileOutputStream(legacy) : getContentResolver().openOutputStream(u)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                    }
+                    if (legacy != null) android.media.MediaScannerConnection.scanFile(this, new String[]{legacy.getAbsolutePath()}, null, null);
+                    saved = true;
+                }
+            } catch (Exception ignored) { }
+            f.delete();
+            final boolean sv = saved;
+            ui.post(() -> toast(sv ? "Video saved to gallery" : "Could not save the video"));
+        }).start();
     }
 
     /* ---------- voice typing (AssemblyAI) ---------- */

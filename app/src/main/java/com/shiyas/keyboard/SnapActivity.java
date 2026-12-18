@@ -37,11 +37,18 @@ public class SnapActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+        if (code == 8) { finish(); return; }
         if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) start();
         else { Toast.makeText(this, "Camera permission needed", Toast.LENGTH_LONG).show(); finish(); }
     }
 
     private void start() {
+        if (getIntent().getBooleanExtra("permOnly", false)) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 8);
+            } else finish();
+            return;
+        }
         try {
             int id = 0;
             Camera.CameraInfo ci = new Camera.CameraInfo();
