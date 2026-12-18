@@ -445,6 +445,20 @@ public class KeyboardService extends InputMethodService {
         return t;
     }
 
+    /** Wider, text-labelled button for the voice-history row, so its action is unambiguous (unlike a bare icon). */
+    private TextView wideBtn(String label, int color) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextColor(Color.WHITE);
+        t.setGravity(Gravity.CENTER);
+        t.setTextSize(12);
+        setBg(t, color);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(78), dp(36));
+        lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
     private void refreshVhist() {
         if (vhistList == null) return;
         vhistList.removeAllViews();
@@ -476,7 +490,7 @@ public class KeyboardService extends InputMethodService {
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(36), 1f);
             row.addView(ts, tlp);
             TextView play = smallBtn("▶");
-            TextView retry = smallBtn("⟳");
+            TextView retry = wideBtn("Transcribe", ACCENT);
             TextView del = smallBtn("✕");
             play.setOnClickListener(v -> playVoice(name));
             retry.setOnClickListener(v -> retryVoice(name));
