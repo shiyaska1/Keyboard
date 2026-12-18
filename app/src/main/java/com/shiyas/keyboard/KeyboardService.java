@@ -720,8 +720,6 @@ public class KeyboardService extends InputMethodService {
                 }
             } catch (Exception ignored) { }
             f.delete();
-            final boolean sv = saved;
-            
         }).start();
     }
 
