@@ -1050,7 +1050,8 @@ public class KeyboardService extends InputMethodService {
                 if (!tallyQuery.contains(".")) { tallyQuery += "."; refreshTally(); }
                 return true;
             default:
-                if (tok.length() == 1 && Character.isDigit(tok.charAt(0))) { tallyQuery += tok; refreshTally(); }
+                if (tok.length() != 1) return false;   // let MORE/TALLY(close)/DIR/APPS/SHIFT/GLOBE/... fall through
+                if (Character.isDigit(tok.charAt(0))) { tallyQuery += tok; refreshTally(); }
                 return true;
         }
     }
