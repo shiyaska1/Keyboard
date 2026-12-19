@@ -671,7 +671,6 @@ public class KeyboardService extends InputMethodService {
             TextView stop = smallBtn("⏹");
             TextView retry = wideBtn("Transcribe", ACCENT);
             TextView titleBtn = wideBtn("Title", SPECIAL);
-            TextView share = smallBtn("\uD83D\uDCE4");
             TextView del = smallBtn("✕");
             play.setOnClickListener(v -> playVoice(name));
             stop.setOnClickListener(v -> stopVoicePlay());
@@ -682,13 +681,11 @@ public class KeyboardService extends InputMethodService {
                 vhistQuery = "";
                 refreshVhist();
             });
-            share.setOnClickListener(v -> shareVoice(name));
             del.setOnClickListener(v -> { VoiceHistory.remove(this, name); refreshVhist(); });
             btns.addView(play);
             btns.addView(stop);
             btns.addView(retry);
             btns.addView(titleBtn);
-            btns.addView(share);
             btns.addView(del);
             btnScroll.addView(btns);
             block.addView(btnScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)));
@@ -703,23 +700,6 @@ public class KeyboardService extends InputMethodService {
             none.setTextSize(13);
             none.setPadding(dp(10), dp(6), dp(10), dp(6));
             vhistList.addView(none);
-        }
-    }
-
-    /** Shares the saved recording's audio file with another app (Share sheet). */
-    private void shareVoice(String name) {
-        try {
-            File f = new File(VoiceHistory.dir(this), name);
-            if (!f.exists()) { toast("Recording missing"); return; }
-            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", f);
-            Intent si = new Intent(Intent.ACTION_SEND);
-            si.setType("audio/aac");
-            si.putExtra(Intent.EXTRA_STREAM, uri);
-            si.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            si.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(Intent.createChooser(si, "Share recording").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (Exception e) {
-            toast("Could not share the recording");
         }
     }
 
