@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
@@ -168,7 +169,121 @@ public class MainActivity extends Activity {
         col.addView(snipHolder);
         refreshSnips();
 
+        col.addView(label("Quick Links (apps you can jump to from the keyboard)", 16, true));
+        col.addView(button("Pick quick-link apps", v -> pickQuickApps()));
+
+        col.addView(label("Phone directory (name + number saved in the keyboard)", 16, true));
+        TextView dirNote = label("Saved and searched from the \uD83D\uDCD1 icon in the keyboard's More row. Nothing to set up here.", 13, false);
+        dirNote.setGravity(Gravity.START);
+        col.addView(dirNote);
+
+        col.addView(label("Backup & restore everything (keys, snippets, directory, quick links)", 16, true));
+        col.addView(button("Download backup", v -> backupSettings()));
+        col.addView(button("Restore from backup", v -> {
+            Intent gi = new Intent(Intent.ACTION_GET_CONTENT);
+            gi.setType("*/*");
+            startActivityForResult(Intent.createChooser(gi, "Choose the backup file"), REQ_RESTORE);
+        }));
+
         setContentView(sv);
+    }
+
+    private static final int REQ_RESTORE = 601;
+
+    /** Everything is stored under one SharedPreferences file ("kb"), so a plain dump of it
+     *  backs up the API keys, provider choice, snippets, directory and quick links together. */
+    private void backupSettings() {
+        try {
+            org.json.JSONObject out = new org.json.JSONObject();
+            for (java.util.Map.Entry<String, ?> e : getSharedPreferences(PREFS, MODE_PRIVATE).getAll().entrySet()) {
+                Object val = e.getValue();
+                if (val instanceof String) out.put(e.getKey(), (String) val);
+            }
+            String name = "RedPencilBackup_" + System.currentTimeMillis() + ".json";
+            android.net.Uri uri;
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+                cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/json");
+                uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            } else {
+                java.io.File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+                dir.mkdirs();
+                uri = android.net.Uri.fromFile(new java.io.File(dir, name));
+            }
+            if (uri == null) { Toast.makeText(this, "Could not create the backup file", Toast.LENGTH_SHORT).show(); return; }
+            try (java.io.OutputStream o = uri.getScheme().equals("file")
+                    ? new java.io.FileOutputStream(uri.getPath()) : getContentResolver().openOutputStream(uri)) {
+                o.write(out.toString(2).getBytes("UTF-8"));
+            }
+            Toast.makeText(this, "Saved to Downloads: " + name, Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Backup failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void restoreSettings(Uri uri) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) sb.append(new String(buf, 0, n, "UTF-8"));
+            }
+            org.json.JSONObject obj = new org.json.JSONObject(sb.toString());
+            SharedPreferences.Editor ed = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
+            java.util.Iterator<String> it = obj.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                ed.putString(k, obj.optString(k, ""));
+            }
+            ed.apply();
+            recreate();
+            Toast.makeText(this, "Restored", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not read that backup file", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_RESTORE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            restoreSettings(data.getData());
+        }
+    }
+
+    /** Up to 6 favourite apps, saved as a comma list of package names under "quickApps". */
+    private void pickQuickApps() {
+        android.content.pm.PackageManager pm = getPackageManager();
+        Intent main = new Intent(Intent.ACTION_MAIN, null);
+        main.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<android.content.pm.ResolveInfo> apps = pm.queryIntentActivities(main, 0);
+        apps.sort((a, b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
+        String[] labels = new String[apps.size()];
+        String[] pkgs = new String[apps.size()];
+        java.util.Set<String> saved = new java.util.HashSet<>(java.util.Arrays.asList(
+                getSharedPreferences(PREFS, MODE_PRIVATE).getString("quickApps", "").split(",")));
+        boolean[] checked = new boolean[apps.size()];
+        for (int i = 0; i < apps.size(); i++) {
+            labels[i] = apps.get(i).loadLabel(pm).toString();
+            pkgs[i] = apps.get(i).activityInfo.packageName;
+            checked[i] = saved.contains(pkgs[i]);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Pick up to 6 apps")
+                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("Save", (d, w) -> {
+                    StringBuilder sb = new StringBuilder();
+                    int count = 0;
+                    for (int i = 0; i < pkgs.length; i++) {
+                        if (checked[i] && count < 6) { if (sb.length() > 0) sb.append(','); sb.append(pkgs[i]); count++; }
+                    }
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("quickApps", sb.toString()).apply();
+                    Toast.makeText(this, "Saved " + count + " quick links", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void refreshSnips() {

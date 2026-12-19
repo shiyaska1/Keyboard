@@ -25,6 +25,7 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 import java.util.List;
 import android.widget.LinearLayout;
@@ -49,7 +50,16 @@ public class KeyboardService extends InputMethodService {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout keysArea;
-    private TextView micKey, camKey, provKey;
+    private TextView micKey, camKey, provKey, moreKey;
+    private HorizontalScrollView moreScroll;
+    private LinearLayout moreRow;
+    private boolean moreMode;
+    private LinearLayout dirPanel, dirList;
+    private TextView dirQueryView;
+    private boolean dirMode;
+    private String dirQuery = "";
+    private LinearLayout appsPanel, appsList;
+    private boolean appsMode;
     private LinearLayout vhistPanel, vhistList;
     private boolean vhistMode;
     private MediaPlayer vPlayer;
@@ -141,16 +151,27 @@ public class KeyboardService extends InputMethodService {
         micKey = makeKey("MIC", "🎤", 1f, true);
         if (recording) setBg(micKey, REC);
         tools.addView(micKey);
-        provKey = makeKey("PROV", providerShort(), 0.7f, true);
-        tools.addView(provKey);
-        tools.addView(makeKey("VHIST", "\uD83D\uDCC2", 0.8f, true));
-        tools.addView(makeKey("SNIP", "\uD83D\uDCDD", 0.8f, true));
-        tools.addView(makeKey("PAD", "123", 0.9f, true));
-        camKey = makeKey("CAM", "\uD83D\uDCF7", 0.8f, true);
+        tools.addView(makeKey("PAD", "123", 1f, true));
+        tools.addView(makeKey("GLOBE", "\uD83C\uDF10", 0.9f, true));
+        moreKey = makeKey("MORE", moreMode ? "\u25B2" : "\u25CF\u25CF\u25CF", 0.9f, true);
+        tools.addView(moreKey);
+
+        moreScroll = new HorizontalScrollView(this);
+        moreScroll.setHorizontalScrollBarEnabled(false);
+        moreScroll.setVisibility(moreMode ? View.VISIBLE : View.GONE);
+        moreRow = new LinearLayout(this);
+        moreRow.setOrientation(LinearLayout.HORIZONTAL);
+        moreScroll.addView(moreRow);
+        root.addView(moreScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 36 : 40)));
+        provKey = overflowKey(moreRow, "PROV", providerShort());
+        addOverflow(moreRow, "VHIST", "\uD83D\uDCC2");
+        addOverflow(moreRow, "SNIP", "\uD83D\uDCDD");
+        addOverflow(moreRow, "DIR", "\uD83D\uDCD1");
+        addOverflow(moreRow, "APPS", "\u2b50");
+        camKey = overflowKey(moreRow, "CAM", "\uD83D\uDCF7");
         if (vrecording) setBg(camKey, REC);
-        tools.addView(camKey);
-        tools.addView(makeKey("OCR", "\uD83D\uDDBC", 0.8f, true));
-        tools.addView(makeKey("GLOBE", "\uD83C\uDF10", 0.8f, true));
+        addOverflow(moreRow, "OCR", "\uD83D\uDDBC");
+        addOverflow(moreRow, "DRAW", "\uD83C\uDFA8");
 
         voiceRow = new LinearLayout(this);
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -210,6 +231,54 @@ public class KeyboardService extends InputMethodService {
         root.addView(snipPanel);
         refreshSnips();
 
+        dirPanel = new LinearLayout(this);
+        dirPanel.setOrientation(LinearLayout.VERTICAL);
+        dirPanel.setVisibility(dirMode ? View.VISIBLE : View.GONE);
+        LinearLayout dtop = new LinearLayout(this);
+        dtop.setOrientation(LinearLayout.HORIZONTAL);
+        dirQueryView = new TextView(this);
+        dirQueryView.setTextSize(14);
+        dirQueryView.setGravity(Gravity.CENTER_VERTICAL);
+        dirQueryView.setPadding(dp(10), 0, dp(10), 0);
+        dirQueryView.setSingleLine(true);
+        setBg(dirQueryView, 0xFF101217);
+        LinearLayout.LayoutParams dqlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3f);
+        dqlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        dtop.addView(dirQueryView, dqlp);
+        dtop.addView(makeKey("DIRSAVE", "+ Add", 1f, true));
+        dtop.addView(makeKey("DIR", "\u2715", 0.6f, true));
+        dirPanel.addView(dtop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
+        ScrollView dsv = new ScrollView(this);
+        dirList = new LinearLayout(this);
+        dirList.setOrientation(LinearLayout.VERTICAL);
+        dsv.addView(dirList);
+        dirPanel.addView(dsv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 100)));
+        root.addView(dirPanel);
+        refreshDir();
+
+        appsPanel = new LinearLayout(this);
+        appsPanel.setOrientation(LinearLayout.VERTICAL);
+        appsPanel.setVisibility(appsMode ? View.VISIBLE : View.GONE);
+        LinearLayout atop = new LinearLayout(this);
+        atop.setOrientation(LinearLayout.HORIZONTAL);
+        TextView atitle = new TextView(this);
+        atitle.setText("Quick Links");
+        atitle.setTextColor(Color.WHITE);
+        atitle.setTextSize(13);
+        atitle.setGravity(Gravity.CENTER_VERTICAL);
+        atitle.setPadding(dp(10), 0, dp(10), 0);
+        LinearLayout.LayoutParams atlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        atop.addView(atitle, atlp);
+        atop.addView(makeKey("APPS", "\u2715", 0.6f, true));
+        appsPanel.addView(atop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
+        ScrollView asv = new ScrollView(this);
+        appsList = new LinearLayout(this);
+        appsList.setOrientation(LinearLayout.VERTICAL);
+        asv.addView(appsList);
+        appsPanel.addView(asv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 100)));
+        root.addView(appsPanel);
+        refreshApps();
+
         vhistPanel = new LinearLayout(this);
         vhistPanel.setOrientation(LinearLayout.VERTICAL);
         vhistPanel.setVisibility(vhistMode ? View.VISIBLE : View.GONE);
@@ -245,7 +314,7 @@ public class KeyboardService extends InputMethodService {
         String digits = "1 2 3 4 5 6 7 8 9 0";
         switch (layer) {
             case "pad":
-                return new String[]{"1 2 3 BACK", "4 5 6 +", "7 8 9 -", "ABC , 0 . ENTER"};
+                return new String[]{"1 2 3 BACK", "4 5 6 +", "7 8 9 -", "ABC , 0 . ENTER", "CALL WA"};
             case "num":
                 return new String[]{digits, "@ # ₹ _ & - + ( ) /", "SYM * \" ' : ; ! ? BACK", "ABC , SPACE . ENTER"};
             case "sym":
@@ -262,13 +331,15 @@ public class KeyboardService extends InputMethodService {
         for (String row : rowsFor()) {
             LinearLayout r = new LinearLayout(this);
             r.setOrientation(LinearLayout.HORIZONTAL);
+            boolean callRow = row.equals("CALL WA");
             for (String tok : row.split(" ")) {
                 float w = 1f;
                 if (tok.equals("SPACE")) w = 4.5f;
+                else if (callRow) w = 1f;
                 else if (tok.length() > 1) w = 1.5f;
-                r.addView(makeKey(tok, labelFor(tok), w, false));
+                r.addView(makeKey(tok, labelFor(tok), w, callRow));
             }
-            keysArea.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h));
+            keysArea.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, callRow ? dp(land ? 32 : 38) : h));
         }
     }
 
@@ -281,6 +352,8 @@ public class KeyboardService extends InputMethodService {
             case "NUM": return "?123";
             case "SYM": return "=\\<";
             case "ABC": return "ABC";
+            case "CALL": return "\uD83D\uDCDE Call";
+            case "WA": return "\uD83D\uDCAC WhatsApp";
             default:
                 if (layer.equals("abc") && tok.length() == 1 && Character.isLetter(tok.charAt(0)) && (shift || caps)) {
                     return tok.toUpperCase();
@@ -303,6 +376,26 @@ public class KeyboardService extends InputMethodService {
         v.animate().scaleX(0.88f).scaleY(0.82f).setDuration(45).start();
         android.graphics.drawable.Drawable bg = v.getBackground();
         if (bg instanceof GradientDrawable) ((GradientDrawable) bg).setColor(ACCENT);
+    }
+
+    /** Overflow-row icon: same look/feel as a toolbar key, fixed width since it sits in a scroll row. */
+    private TextView overflowKey(LinearLayout row, String token, String label) {
+        TextView t = makeKey(token, label, 1f, true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(42), LinearLayout.LayoutParams.MATCH_PARENT);
+        lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        t.setLayoutParams(lp);
+        row.addView(t, lp);
+        return t;
+    }
+
+    private void addOverflow(LinearLayout row, String token, String label) {
+        overflowKey(row, token, label);
+    }
+
+    private void toggleMore() {
+        moreMode = !moreMode;
+        if (moreScroll != null) moreScroll.setVisibility(moreMode ? View.VISIBLE : View.GONE);
+        if (moreKey != null) moreKey.setText(moreMode ? "\u25B2" : "\u25CF\u25CF\u25CF");
     }
 
     private void unhighlightKey(View v) {
@@ -378,7 +471,10 @@ public class KeyboardService extends InputMethodService {
         stopRepeat();
         repeat = new Runnable() {
             @Override public void run() {
-                if (pendingVoice != null) voiceBack(); else if (snipMode) backQuery(); else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                if (pendingVoice != null) voiceBack();
+                else if (snipMode) backQuery();
+                else if (dirMode) dirKey("BACK");
+                else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
                 ui.postDelayed(this, 55);
             }
         };
@@ -412,11 +508,24 @@ public class KeyboardService extends InputMethodService {
         }
         if (pendingVoice != null && voiceKey(tok)) return;
         if (tok.equals("VDISCARD")) { pendingVoice = null; updateVoice(true); return; }
+        if (tok.equals("DIRSAVE")) { saveDirEntry(); return; }
+        if (dirMode && dirKey(tok)) return;
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
+            case "MORE": toggleMore(); return;
             case "VHIST": toggleVhist(); return;
+            case "DIR": toggleDir(); return;
+            case "APPS": toggleApps(); return;
+            case "DRAW": {
+                Intent di = new Intent(this, DrawActivity.class);
+                di.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(di);
+                return;
+            }
             case "SNIP": toggleSnip(); return;
             case "SNIPSAVE": saveSnip(ic); return;
+            case "CALL": dialFieldNumber(ic, false); return;
+            case "WA": dialFieldNumber(ic, true); return;
             case "SHIFT": {
                 long now = System.currentTimeMillis();
                 if (now - lastShiftTap < 350) { caps = true; shift = false; }
@@ -625,6 +734,154 @@ public class KeyboardService extends InputMethodService {
         if (rerender && keysArea != null) render();
     }
 
+    /* ---------- phone directory (name + number, with Call / WhatsApp) ---------- */
+
+    private void toggleDir() {
+        dirMode = !dirMode;
+        dirQuery = "";
+        if (dirPanel != null) dirPanel.setVisibility(dirMode ? View.VISIBLE : View.GONE);
+        refreshDir();
+    }
+
+    /** While the directory panel is open, typing goes into its own search/entry box. */
+    private boolean dirKey(String tok) {
+        switch (tok) {
+            case "BACK": if (!dirQuery.isEmpty()) { dirQuery = dirQuery.substring(0, dirQuery.length() - 1); refreshDir(); } return true;
+            case "SPACE": dirQuery += " "; refreshDir(); return true;
+            case "ENTER": return true;
+            default:
+                if (tok.length() != 1) return false;
+                String ch = (layer.equals("abc") && (shift || caps)) ? tok.toUpperCase() : tok;
+                dirQuery += ch;
+                if (shift && !caps) { shift = false; render(); }
+                refreshDir();
+                return true;
+        }
+    }
+
+    private void saveDirEntry() {
+        int comma = dirQuery.indexOf(',');
+        if (comma <= 0 || comma == dirQuery.length() - 1) {
+            toast("Type: Name, Number  then tap + Add");
+            return;
+        }
+        String name = dirQuery.substring(0, comma).trim();
+        String phone = dirQuery.substring(comma + 1).trim();
+        if (name.isEmpty() || phone.isEmpty()) { toast("Type: Name, Number  then tap + Add"); return; }
+        Directory.add(this, name, phone);
+        dirQuery = "";
+        refreshDir();
+        toast("Saved");
+    }
+
+    private void refreshDir() {
+        if (dirList == null || dirQueryView == null) return;
+        if (dirQuery.isEmpty()) { dirQueryView.setText("Search, or type: Name, Number"); dirQueryView.setTextColor(0xFF8A90A0); }
+        else { dirQueryView.setText(dirQuery); dirQueryView.setTextColor(Color.WHITE); }
+        dirList.removeAllViews();
+        if (!dirMode) return;
+        String q = dirQuery.trim().toLowerCase();
+        boolean isEntryDraft = q.contains(",");
+        List<String[]> all = Directory.load(this);
+        int shown = 0;
+        for (int i = 0; i < all.size(); i++) {
+            final String[] e = all.get(i);
+            final int idx = i;
+            if (!isEntryDraft && !q.isEmpty() && !e[0].toLowerCase().contains(q) && !e[1].toLowerCase().contains(q)) continue;
+            shown++;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView info = new TextView(this);
+            info.setText(e[0] + "  " + e[1]);
+            info.setSingleLine(true);
+            info.setTextColor(Color.WHITE);
+            info.setTextSize(14);
+            info.setPadding(dp(10), 0, dp(6), 0);
+            setBg(info, KEY);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            row.addView(info, ilp);
+            TextView call = smallBtn("\uD83D\uDCDE");
+            TextView wa = smallBtn("\uD83D\uDCAC");
+            TextView del = smallBtn("✕");
+            call.setOnClickListener(v -> {
+                Intent ci = new Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(e[1])));
+                ci.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { startActivity(ci); } catch (Exception ex) { toast("No dialer app found"); }
+            });
+            wa.setOnClickListener(v -> {
+                String digits = e[1].replaceAll("[^0-9+]", "");
+                Intent wi = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/" + digits));
+                wi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { startActivity(wi); } catch (Exception ex) { toast("WhatsApp not available"); }
+            });
+            del.setOnClickListener(v -> { Directory.remove(this, idx); refreshDir(); });
+            row.addView(call);
+            row.addView(wa);
+            row.addView(del);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+            rlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            dirList.addView(row, rlp);
+        }
+        if (shown == 0) {
+            TextView none = new TextView(this);
+            none.setText(all.isEmpty() ? "No contacts yet. Type Name, Number (e.g. Jenson, 0501234567) and tap + Add."
+                    : "No match");
+            none.setTextColor(0xFF8A90A0);
+            none.setTextSize(13);
+            none.setPadding(dp(10), dp(6), dp(10), dp(6));
+            dirList.addView(none);
+        }
+    }
+
+    /* ---------- quick-link apps ---------- */
+
+    private void toggleApps() {
+        appsMode = !appsMode;
+        if (appsPanel != null) appsPanel.setVisibility(appsMode ? View.VISIBLE : View.GONE);
+        refreshApps();
+    }
+
+    private void refreshApps() {
+        if (appsList == null) return;
+        appsList.removeAllViews();
+        if (!appsMode) return;
+        String saved = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("quickApps", "");
+        android.content.pm.PackageManager pm = getPackageManager();
+        boolean any = false;
+        for (String p : saved.split(",")) {
+            final String pkg = p.trim();
+            if (pkg.isEmpty()) continue;
+            String label;
+            try { label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString(); } catch (Exception e) { continue; }
+            any = true;
+            TextView row = new TextView(this);
+            row.setText("\u2b50  " + label);
+            row.setSingleLine(true);
+            row.setTextColor(Color.WHITE);
+            row.setTextSize(15);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), 0, dp(10), 0);
+            setBg(row, KEY);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            row.setOnClickListener(v -> {
+                Intent li = pm.getLaunchIntentForPackage(pkg);
+                if (li != null) { li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(li); }
+                else toast("That app is not installed anymore");
+            });
+            appsList.addView(row, lp);
+        }
+        if (!any) {
+            TextView none = new TextView(this);
+            none.setText("No quick-link apps chosen yet. Pick them in the keyboard app.");
+            none.setTextColor(0xFF8A90A0);
+            none.setTextSize(13);
+            none.setPadding(dp(10), dp(6), dp(10), dp(6));
+            appsList.addView(none);
+        }
+    }
+
     private void toggleSnip() {
         snipMode = !snipMode;
         query = "";
@@ -718,6 +975,26 @@ public class KeyboardService extends InputMethodService {
         return (b == null ? "" : b.toString()) + (a == null ? "" : a.toString());
     }
 
+    /** Number-pad helper: call, or open WhatsApp with, the phone number currently in the field. */
+    private void dialFieldNumber(InputConnection ic, boolean whatsapp) {
+        String raw = fieldText(ic).trim();
+        String digits = raw.replaceAll("[^0-9+]", "");
+        if (digits.isEmpty()) { toast("Type the number in the field first"); return; }
+        try {
+            if (whatsapp) {
+                Intent wi = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/" + digits));
+                wi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(wi);
+            } else {
+                Intent ci = new Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(digits)));
+                ci.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(ci);
+            }
+        } catch (Exception e) {
+            toast(whatsapp ? "WhatsApp not available" : "No dialer app found");
+        }
+    }
+
     private void enter(InputConnection ic) {
         if (editor != null && ic != null) {
             int action = editor.imeOptions & EditorInfo.IME_MASK_ACTION;
@@ -775,6 +1052,35 @@ public class KeyboardService extends InputMethodService {
             s.vCursor = s.pendingVoice.length();
             s.updateVoice(true);
         });
+    }
+
+    /** Called by DrawActivity after it has saved the drawing to the gallery; tries to hand the
+     *  picture straight to the field being typed into (works in apps like WhatsApp that accept a
+     *  rich-content image), falling back to just telling the user it is in the gallery. */
+    static void deliverImage(android.net.Uri uri) {
+        KeyboardService s = instance;
+        if (s == null || uri == null) return;
+        s.ui.post(() -> s.tryCommitImage(uri));
+    }
+
+    private void tryCommitImage(android.net.Uri uri) {
+        InputConnection ic = getCurrentInputConnection();
+        boolean supported = false;
+        if (Build.VERSION.SDK_INT >= 25 && editor != null && editor.contentMimeTypes != null) {
+            for (String m : editor.contentMimeTypes) if (m != null && m.startsWith("image/")) { supported = true; break; }
+        }
+        if (supported && ic != null) {
+            try {
+                android.view.inputmethod.InputContentInfo info = new android.view.inputmethod.InputContentInfo(
+                        uri, new android.content.ClipDescription("drawing", new String[]{"image/png"}), null);
+                boolean ok = ic.commitContent(info, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);
+                toast(ok ? "Picture inserted" : "Saved to the gallery");
+            } catch (Exception e) {
+                toast("Saved to the gallery");
+            }
+        } else {
+            toast("Saved to the gallery (this field can't take a picture directly - attach it manually)");
+        }
     }
 
     private void openApp() {
