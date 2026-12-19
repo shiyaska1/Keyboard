@@ -35,7 +35,7 @@ public class VoiceHistory {
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
             List<String[]> all = load(c);
-            all.add(0, new String[]{name, String.valueOf(System.currentTimeMillis())});
+            all.add(0, new String[]{name, String.valueOf(System.currentTimeMillis()), ""});
             while (all.size() > MAX) {
                 String[] drop = all.remove(all.size() - 1);
                 new File(dir(c), drop[0]).delete();
@@ -47,20 +47,24 @@ public class VoiceHistory {
         }
     }
 
+    /** Each entry: {fileName, timestamp, title}. Title is empty until the user sets one. */
     static List<String[]> load(Context c) {
         List<String[]> out = new ArrayList<>();
         String s = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "");
         if (s.isEmpty()) return out;
         for (String part : s.split("\n")) {
-            int i = part.indexOf('|');
-            if (i > 0) out.add(new String[]{part.substring(0, i), part.substring(i + 1)});
+            String[] f = part.split("\\|", -1);
+            if (f.length >= 2) out.add(new String[]{f[0], f[1], f.length >= 3 ? f[2] : ""});
         }
         return out;
     }
 
     private static void save(Context c, List<String[]> all) {
         StringBuilder sb = new StringBuilder();
-        for (String[] e : all) sb.append(e[0]).append('|').append(e[1]).append('\n');
+        for (String[] e : all) {
+            String title = e.length >= 3 && e[2] != null ? e[2].replace('|', ' ').replace('\n', ' ') : "";
+            sb.append(e[0]).append('|').append(e[1]).append('|').append(title).append('\n');
+        }
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, sb.toString()).apply();
     }
 
@@ -69,5 +73,11 @@ public class VoiceHistory {
         for (int i = all.size() - 1; i >= 0; i--) if (all.get(i)[0].equals(name)) all.remove(i);
         save(c, all);
         new File(dir(c), name).delete();
+    }
+
+    static void setTitle(Context c, String name, String title) {
+        List<String[]> all = load(c);
+        for (String[] e : all) if (e[0].equals(name)) { e[2] = title; break; }
+        save(c, all);
     }
 }

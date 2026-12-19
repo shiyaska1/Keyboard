@@ -61,7 +61,9 @@ public class KeyboardService extends InputMethodService {
     private LinearLayout appsPanel, appsList;
     private boolean appsMode;
     private LinearLayout vhistPanel, vhistList;
+    private TextView vhistQueryView;
     private boolean vhistMode;
+    private String vhistQuery = "";
     private MediaPlayer vPlayer;
     private String layer = "abc";
     private boolean shift, caps, land;
@@ -284,14 +286,14 @@ public class KeyboardService extends InputMethodService {
         vhistPanel.setVisibility(vhistMode ? View.VISIBLE : View.GONE);
         LinearLayout vtop = new LinearLayout(this);
         vtop.setOrientation(LinearLayout.HORIZONTAL);
-        TextView vtitle = new TextView(this);
-        vtitle.setText("Saved recordings (last 10)");
-        vtitle.setTextColor(Color.WHITE);
-        vtitle.setTextSize(13);
-        vtitle.setGravity(Gravity.CENTER_VERTICAL);
-        vtitle.setPadding(dp(10), 0, dp(10), 0);
+        vhistQueryView = new TextView(this);
+        vhistQueryView.setTextSize(13);
+        vhistQueryView.setGravity(Gravity.CENTER_VERTICAL);
+        vhistQueryView.setPadding(dp(10), 0, dp(10), 0);
+        vhistQueryView.setSingleLine(true);
+        setBg(vhistQueryView, 0xFF101217);
         LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-        vtop.addView(vtitle, vtlp);
+        vtop.addView(vhistQueryView, vtlp);
         vtop.addView(makeKey("VHIST", "\u2715", 0.6f, true));
         vhistPanel.addView(vtop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
         ScrollView vsv = new ScrollView(this);
@@ -474,6 +476,7 @@ public class KeyboardService extends InputMethodService {
                 if (pendingVoice != null) voiceBack();
                 else if (snipMode) backQuery();
                 else if (dirMode) dirKey("BACK");
+                else if (vhistMode) vhistKey("BACK");
                 else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
                 ui.postDelayed(this, 55);
             }
@@ -510,6 +513,7 @@ public class KeyboardService extends InputMethodService {
         if (tok.equals("VDISCARD")) { pendingVoice = null; updateVoice(true); return; }
         if (tok.equals("DIRSAVE")) { saveDirEntry(); return; }
         if (dirMode && dirKey(tok)) return;
+        if (vhistMode && vhistKey(tok)) return;
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
             case "MORE": toggleMore(); return;
@@ -573,8 +577,25 @@ public class KeyboardService extends InputMethodService {
 
     private void toggleVhist() {
         vhistMode = !vhistMode;
+        vhistQuery = "";
         if (vhistPanel != null) vhistPanel.setVisibility(vhistMode ? View.VISIBLE : View.GONE);
         refreshVhist();
+    }
+
+    /** While the voice-history panel is open, typing searches by title (or sets one - see TITLE below). */
+    private boolean vhistKey(String tok) {
+        switch (tok) {
+            case "BACK": if (!vhistQuery.isEmpty()) { vhistQuery = vhistQuery.substring(0, vhistQuery.length() - 1); refreshVhist(); } return true;
+            case "SPACE": vhistQuery += " "; refreshVhist(); return true;
+            case "ENTER": return true;
+            default:
+                if (tok.length() != 1) return false;
+                String ch = (layer.equals("abc") && (shift || caps)) ? tok.toUpperCase() : tok;
+                vhistQuery += ch;
+                if (shift && !caps) { shift = false; render(); }
+                refreshVhist();
+                return true;
+        }
     }
 
     private TextView smallBtn(String label) {
@@ -605,10 +626,15 @@ public class KeyboardService extends InputMethodService {
     }
 
     private void refreshVhist() {
-        if (vhistList == null) return;
+        if (vhistList == null || vhistQueryView == null) return;
+        if (vhistQuery.isEmpty()) {
+            vhistQueryView.setText("Search by title, or type one then tap Title on an entry");
+            vhistQueryView.setTextColor(0xFF8A90A0);
+        } else { vhistQueryView.setText(vhistQuery); vhistQueryView.setTextColor(Color.WHITE); }
         vhistList.removeAllViews();
         if (!vhistMode) return;
         List<String[]> all = VoiceHistory.load(this);
+        String q = vhistQuery.trim().toLowerCase();
         if (all.isEmpty()) {
             TextView none = new TextView(this);
             none.setText("No saved recordings yet. Each voice typing recording is kept here automatically.");
@@ -619,36 +645,81 @@ public class KeyboardService extends InputMethodService {
             return;
         }
         java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("dd MMM, HH:mm:ss", java.util.Locale.getDefault());
+        int shown = 0;
         for (final String[] e : all) {
             final String name = e[0];
+            final String title = e.length >= 3 ? e[2] : "";
+            if (!q.isEmpty() && !title.toLowerCase().contains(q)) continue;
+            shown++;
             long when = 0;
             try { when = Long.parseLong(e[1]); } catch (Exception ignored) { }
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout block = new LinearLayout(this);
+            block.setOrientation(LinearLayout.VERTICAL);
             TextView ts = new TextView(this);
-            ts.setText(fmt.format(new java.util.Date(when)));
+            ts.setText((title.isEmpty() ? "" : title + "  \u00b7  ") + fmt.format(new java.util.Date(when)));
+            ts.setSingleLine(true);
             ts.setTextColor(Color.WHITE);
             ts.setTextSize(13);
-            ts.setPadding(dp(10), 0, dp(6), 0);
+            ts.setPadding(dp(10), dp(4), dp(10), dp(2));
             setBg(ts, KEY);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-            row.addView(ts, tlp);
+            block.addView(ts, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)));
+            HorizontalScrollView btnScroll = new HorizontalScrollView(this);
+            btnScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout btns = new LinearLayout(this);
+            btns.setOrientation(LinearLayout.HORIZONTAL);
             TextView play = smallBtn("▶");
             TextView stop = smallBtn("⏹");
             TextView retry = wideBtn("Transcribe", ACCENT);
+            TextView titleBtn = wideBtn("Title", SPECIAL);
+            TextView share = smallBtn("\uD83D\uDCE4");
             TextView del = smallBtn("✕");
             play.setOnClickListener(v -> playVoice(name));
             stop.setOnClickListener(v -> stopVoicePlay());
             retry.setOnClickListener(v -> retryVoice(name));
+            titleBtn.setOnClickListener(v -> {
+                VoiceHistory.setTitle(this, name, vhistQuery.trim());
+                toast(vhistQuery.trim().isEmpty() ? "Title cleared" : "Title saved");
+                vhistQuery = "";
+                refreshVhist();
+            });
+            share.setOnClickListener(v -> shareVoice(name));
             del.setOnClickListener(v -> { VoiceHistory.remove(this, name); refreshVhist(); });
-            row.addView(play);
-            row.addView(stop);
-            row.addView(retry);
-            row.addView(del);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
-            rlp.setMargins(dp(2), dp(2), dp(2), dp(2));
-            vhistList.addView(row, rlp);
+            btns.addView(play);
+            btns.addView(stop);
+            btns.addView(retry);
+            btns.addView(titleBtn);
+            btns.addView(share);
+            btns.addView(del);
+            btnScroll.addView(btns);
+            block.addView(btnScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(dp(2), dp(2), dp(2), dp(4));
+            vhistList.addView(block, rlp);
+        }
+        if (shown == 0) {
+            TextView none = new TextView(this);
+            none.setText("No match");
+            none.setTextColor(0xFF8A90A0);
+            none.setTextSize(13);
+            none.setPadding(dp(10), dp(6), dp(10), dp(6));
+            vhistList.addView(none);
+        }
+    }
+
+    /** Shares the saved recording's audio file with another app (Share sheet). */
+    private void shareVoice(String name) {
+        try {
+            File f = new File(VoiceHistory.dir(this), name);
+            if (!f.exists()) { toast("Recording missing"); return; }
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", f);
+            Intent si = new Intent(Intent.ACTION_SEND);
+            si.setType("audio/aac");
+            si.putExtra(Intent.EXTRA_STREAM, uri);
+            si.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            si.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(Intent.createChooser(si, "Share recording").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            toast("Could not share the recording");
         }
     }
 
