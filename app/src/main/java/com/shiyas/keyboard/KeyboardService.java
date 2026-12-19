@@ -49,7 +49,7 @@ public class KeyboardService extends InputMethodService {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout keysArea;
-    private TextView micKey, camKey;
+    private TextView micKey, camKey, provKey;
     private LinearLayout vhistPanel, vhistList;
     private boolean vhistMode;
     private MediaPlayer vPlayer;
@@ -141,12 +141,15 @@ public class KeyboardService extends InputMethodService {
         micKey = makeKey("MIC", "🎤", 1f, true);
         if (recording) setBg(micKey, REC);
         tools.addView(micKey);
+        provKey = makeKey("PROV", providerShort(), 0.7f, true);
+        tools.addView(provKey);
         tools.addView(makeKey("VHIST", "\uD83D\uDCC2", 0.8f, true));
         tools.addView(makeKey("SNIP", "\uD83D\uDCDD", 0.8f, true));
         tools.addView(makeKey("PAD", "123", 0.9f, true));
         camKey = makeKey("CAM", "\uD83D\uDCF7", 0.8f, true);
         if (vrecording) setBg(camKey, REC);
         tools.addView(camKey);
+        tools.addView(makeKey("OCR", "\uD83D\uDDBC", 0.8f, true));
         tools.addView(makeKey("GLOBE", "\uD83C\uDF10", 0.8f, true));
 
         voiceRow = new LinearLayout(this);
@@ -176,7 +179,8 @@ public class KeyboardService extends InputMethodService {
         voiceRow.addView(voiceScroll, vlp);
         voiceRow.addView(makeKey("VLEFT", "\u25C0", 0.6f, true));
         voiceRow.addView(makeKey("VRIGHT", "\u25B6", 0.6f, true));
-        voiceRow.addView(makeKey("VAPPLY", "Apply", 1.3f, true));
+        voiceRow.addView(makeKey("VCOPY", "\uD83D\uDCCB", 0.7f, true));
+        voiceRow.addView(makeKey("VAPPLY", "Apply", 1.2f, true));
         voiceRow.addView(makeKey("VDISCARD", "\u2715", 0.6f, true));
         root.addView(voiceRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 92)));
         updateVoice(false);
@@ -290,6 +294,23 @@ public class KeyboardService extends InputMethodService {
         g.setColor(color);
         g.setCornerRadius(dp(6));
         v.setBackground(g);
+        v.setTag(color);        // remembered so a press-highlight can restore the real color afterward
+    }
+
+    /** Visible press feedback so the user can tell which key registered: lights up + shrinks briefly. */
+    private void highlightKey(View v) {
+        v.animate().cancel();
+        v.animate().scaleX(0.88f).scaleY(0.82f).setDuration(45).start();
+        android.graphics.drawable.Drawable bg = v.getBackground();
+        if (bg instanceof GradientDrawable) ((GradientDrawable) bg).setColor(ACCENT);
+    }
+
+    private void unhighlightKey(View v) {
+        v.animate().cancel();
+        v.animate().scaleX(1f).scaleY(1f).setDuration(90).start();
+        android.graphics.drawable.Drawable bg = v.getBackground();
+        Object orig = v.getTag();
+        if (bg instanceof GradientDrawable && orig instanceof Integer) ((GradientDrawable) bg).setColor((Integer) orig);
     }
 
     private TextView makeKey(final String token, String label, float weight, boolean tool) {
@@ -312,18 +333,18 @@ public class KeyboardService extends InputMethodService {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         fired[0] = false;
-                        v.setAlpha(0.6f);
+                        highlightKey(v);
                         v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                         ui.postDelayed(lp2, 600);
                         return true;
                     case MotionEvent.ACTION_UP:
                         ui.removeCallbacks(lp2);
-                        v.setAlpha(1f);
+                        unhighlightKey(v);
                         if (!fired[0]) { if (vrecording) stopVideo(); else press("CAM"); }   // tap while recording = stop
                         return true;
                     case MotionEvent.ACTION_CANCEL:
                         ui.removeCallbacks(lp2);
-                        v.setAlpha(1f);
+                        unhighlightKey(v);
                         return true;
                     default:
                         return true;
@@ -334,14 +355,14 @@ public class KeyboardService extends InputMethodService {
         t.setOnTouchListener((v, e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    v.setAlpha(0.6f);
+                    highlightKey(v);
                     v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                     press(token);
                     if (token.equals("BACK")) startRepeat();
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    v.setAlpha(1f);
+                    unhighlightKey(v);
                     stopRepeat();
                     return true;
                 default:
@@ -381,6 +402,14 @@ public class KeyboardService extends InputMethodService {
             if (pendingVoice != null) { String v = pendingVoice; pendingVoice = null; updateVoice(true); commitLong(v); }
             return;
         }
+        if (tok.equals("VCOPY")) {
+            if (pendingVoice != null && !pendingVoice.isEmpty()) {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("text", pendingVoice));
+                toast("Copied");
+            }
+            return;
+        }
         if (pendingVoice != null && voiceKey(tok)) return;
         if (tok.equals("VDISCARD")) { pendingVoice = null; updateVoice(true); return; }
         if (snipMode && snipKey(tok)) return;
@@ -406,6 +435,12 @@ public class KeyboardService extends InputMethodService {
                 startActivity(ci);
                 return;
             }
+            case "OCR": {
+                Intent oi = new Intent(this, OcrActivity.class);
+                oi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(oi);
+                return;
+            }
             case "PAD": layer = layer.equals("pad") ? "abc" : "pad"; render(); return;
             case "NUM": layer = "num"; render(); return;
             case "SYM": layer = "sym"; render(); return;
@@ -414,6 +449,7 @@ public class KeyboardService extends InputMethodService {
             case "COPY": copyAll(ic); return;
             case "CLEAR": if (ic != null) ic.deleteSurroundingText(100000, 100000); return;
             case "MIC": toggleMic(); return;
+            case "PROV": cycleProvider(); return;
             case "GLOBE": switchKeyboard(); return;
             default:
                 if (ic == null) return;
@@ -490,12 +526,15 @@ public class KeyboardService extends InputMethodService {
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(36), 1f);
             row.addView(ts, tlp);
             TextView play = smallBtn("▶");
+            TextView stop = smallBtn("⏹");
             TextView retry = wideBtn("Transcribe", ACCENT);
             TextView del = smallBtn("✕");
             play.setOnClickListener(v -> playVoice(name));
+            stop.setOnClickListener(v -> stopVoicePlay());
             retry.setOnClickListener(v -> retryVoice(name));
             del.setOnClickListener(v -> { VoiceHistory.remove(this, name); refreshVhist(); });
             row.addView(play);
+            row.addView(stop);
             row.addView(retry);
             row.addView(del);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
@@ -517,6 +556,14 @@ public class KeyboardService extends InputMethodService {
             vPlayer.start();
         } catch (Exception e) {
             toast("Could not play the recording");
+        }
+    }
+
+    private void stopVoicePlay() {
+        if (vPlayer != null) {
+            try { if (vPlayer.isPlaying()) vPlayer.stop(); } catch (Exception ignored) { }
+            try { vPlayer.release(); } catch (Exception ignored) { }
+            vPlayer = null;
         }
     }
 
@@ -718,6 +765,18 @@ public class KeyboardService extends InputMethodService {
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 
+    /** Called by OcrActivity once the user approves the recognized (and possibly corrected) text;
+     *  it reuses the same editable preview box as voice typing (Apply / Copy / Discard). */
+    static void deliverOcrText(String text) {
+        KeyboardService s = instance;
+        if (s == null || text == null || text.trim().isEmpty()) return;
+        s.ui.post(() -> {
+            s.pendingVoice = s.pendingVoice == null ? text.trim() : s.pendingVoice + " " + text.trim();
+            s.vCursor = s.pendingVoice.length();
+            s.updateVoice(true);
+        });
+    }
+
     private void openApp() {
         Intent i = new Intent(this, MainActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -915,6 +974,21 @@ public class KeyboardService extends InputMethodService {
     private String providerLabel() {
         String p = prov();
         return p.equals("gemini") ? "Gemini" : p.equals("sarvam") ? "Sarvam" : "AssemblyAI";
+    }
+
+    private String providerShort() {
+        String p = prov();
+        return p.equals("gemini") ? "G" : p.equals("sarvam") ? "S" : "A";
+    }
+
+    /** Switches the voice-typing provider right from the keyboard, no need to open the app. */
+    private void cycleProvider() {
+        if (recording || busy) { toast("Stop the current recording first"); return; }
+        String p = prov();
+        String next = p.equals("sarvam") ? "asm" : p.equals("asm") ? "gemini" : "sarvam";
+        getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putString(MainActivity.KEY_PROV, next).apply();
+        if (provKey != null) provKey.setText(providerShort());
+        toast(providerLabel() + " selected");
     }
 
     private void transcribeFileAsync(File f) {
