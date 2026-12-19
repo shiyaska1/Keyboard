@@ -35,7 +35,7 @@ public class VoiceHistory {
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
             List<String[]> all = load(c);
-            all.add(0, new String[]{name, String.valueOf(System.currentTimeMillis()), ""});
+            all.add(0, new String[]{name, String.valueOf(System.currentTimeMillis()), "", ""});
             while (all.size() > MAX) {
                 String[] drop = all.remove(all.size() - 1);
                 new File(dir(c), drop[0]).delete();
@@ -47,14 +47,14 @@ public class VoiceHistory {
         }
     }
 
-    /** Each entry: {fileName, timestamp, title}. Title is empty until the user sets one. */
+    /** Each entry: {fileName, timestamp, title, note}. Title/note are empty until the user sets them. */
     static List<String[]> load(Context c) {
         List<String[]> out = new ArrayList<>();
         String s = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "");
         if (s.isEmpty()) return out;
         for (String part : s.split("\n")) {
             String[] f = part.split("\\|", -1);
-            if (f.length >= 2) out.add(new String[]{f[0], f[1], f.length >= 3 ? f[2] : ""});
+            if (f.length >= 2) out.add(new String[]{f[0], f[1], f.length >= 3 ? f[2] : "", f.length >= 4 ? f[3] : ""});
         }
         return out;
     }
@@ -63,7 +63,8 @@ public class VoiceHistory {
         StringBuilder sb = new StringBuilder();
         for (String[] e : all) {
             String title = e.length >= 3 && e[2] != null ? e[2].replace('|', ' ').replace('\n', ' ') : "";
-            sb.append(e[0]).append('|').append(e[1]).append('|').append(title).append('\n');
+            String note = e.length >= 4 && e[3] != null ? e[3].replace('|', ' ').replace('\n', ' ') : "";
+            sb.append(e[0]).append('|').append(e[1]).append('|').append(title).append('|').append(note).append('\n');
         }
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, sb.toString()).apply();
     }
@@ -78,6 +79,12 @@ public class VoiceHistory {
     static void setTitle(Context c, String name, String title) {
         List<String[]> all = load(c);
         for (String[] e : all) if (e[0].equals(name)) { e[2] = title; break; }
+        save(c, all);
+    }
+
+    static void setNote(Context c, String name, String note) {
+        List<String[]> all = load(c);
+        for (String[] e : all) if (e[0].equals(name)) { e[3] = note; break; }
         save(c, all);
     }
 }

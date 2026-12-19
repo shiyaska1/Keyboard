@@ -56,14 +56,21 @@ public class KeyboardService extends InputMethodService {
     private boolean moreMode;
     private LinearLayout dirPanel, dirList;
     private TextView dirQueryView;
+    private HorizontalScrollView dirQueryScroll;
     private boolean dirMode;
     private String dirQuery = "";
     private LinearLayout appsPanel, appsList;
     private boolean appsMode;
     private LinearLayout vhistPanel, vhistList;
     private TextView vhistQueryView;
+    private HorizontalScrollView vhistQueryScroll;
     private boolean vhistMode;
     private String vhistQuery = "";
+    private LinearLayout tallyPanel, tallyList;
+    private TextView tallyQueryView, tallyTotalView;
+    private HorizontalScrollView tallyQueryScroll;
+    private boolean tallyMode;
+    private String tallyQuery = "";
     private MediaPlayer vPlayer;
     private String layer = "abc";
     private boolean shift, caps, land;
@@ -170,6 +177,7 @@ public class KeyboardService extends InputMethodService {
         addOverflow(moreRow, "SNIP", "\uD83D\uDCDD");
         addOverflow(moreRow, "DIR", "\uD83D\uDCD1");
         addOverflow(moreRow, "APPS", "\u2b50");
+        addOverflow(moreRow, "TALLY", "\uD83E\uDDEE");
         camKey = overflowKey(moreRow, "CAM", "\uD83D\uDCF7");
         if (vrecording) setBg(camKey, REC);
         addOverflow(moreRow, "OCR", "\uD83D\uDDBC");
@@ -238,15 +246,19 @@ public class KeyboardService extends InputMethodService {
         dirPanel.setVisibility(dirMode ? View.VISIBLE : View.GONE);
         LinearLayout dtop = new LinearLayout(this);
         dtop.setOrientation(LinearLayout.HORIZONTAL);
+        dirQueryScroll = new HorizontalScrollView(this);
+        dirQueryScroll.setHorizontalScrollBarEnabled(false);
+        setBg(dirQueryScroll, 0xFF101217);
         dirQueryView = new TextView(this);
         dirQueryView.setTextSize(14);
         dirQueryView.setGravity(Gravity.CENTER_VERTICAL);
         dirQueryView.setPadding(dp(10), 0, dp(10), 0);
         dirQueryView.setSingleLine(true);
-        setBg(dirQueryView, 0xFF101217);
+        dirQueryScroll.addView(dirQueryView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams dqlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3f);
         dqlp.setMargins(dp(2), dp(2), dp(2), dp(2));
-        dtop.addView(dirQueryView, dqlp);
+        dtop.addView(dirQueryScroll, dqlp);
         dtop.addView(makeKey("DIRSAVE", "+ Add", 1f, true));
         dtop.addView(makeKey("DIR", "\u2715", 0.6f, true));
         dirPanel.addView(dtop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
@@ -281,19 +293,60 @@ public class KeyboardService extends InputMethodService {
         root.addView(appsPanel);
         refreshApps();
 
+        tallyPanel = new LinearLayout(this);
+        tallyPanel.setOrientation(LinearLayout.VERTICAL);
+        tallyPanel.setVisibility(tallyMode ? View.VISIBLE : View.GONE);
+        LinearLayout ttop = new LinearLayout(this);
+        ttop.setOrientation(LinearLayout.HORIZONTAL);
+        tallyQueryScroll = new HorizontalScrollView(this);
+        tallyQueryScroll.setHorizontalScrollBarEnabled(false);
+        setBg(tallyQueryScroll, 0xFF101217);
+        tallyQueryView = new TextView(this);
+        tallyQueryView.setTextSize(16);
+        tallyQueryView.setGravity(Gravity.CENTER_VERTICAL);
+        tallyQueryView.setPadding(dp(10), 0, dp(10), 0);
+        tallyQueryView.setSingleLine(true);
+        tallyQueryScroll.addView(tallyQueryView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams tqlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3f);
+        tqlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        ttop.addView(tallyQueryScroll, tqlp);
+        ttop.addView(makeKey("TALLYSAVE", "+ Add", 1f, true));
+        ttop.addView(makeKey("TALLYCLR", "\u2716\u2716", 0.7f, true));
+        ttop.addView(makeKey("TALLY", "\u2715", 0.6f, true));
+        tallyPanel.addView(ttop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
+        ScrollView tsv = new ScrollView(this);
+        tallyList = new LinearLayout(this);
+        tallyList.setOrientation(LinearLayout.VERTICAL);
+        tsv.addView(tallyList);
+        tallyPanel.addView(tsv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 44 : 76)));
+        tallyTotalView = new TextView(this);
+        tallyTotalView.setTextColor(Color.WHITE);
+        tallyTotalView.setTextSize(15);
+        tallyTotalView.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        tallyTotalView.setPadding(dp(10), 0, dp(10), 0);
+        setBg(tallyTotalView, SPECIAL);
+        tallyPanel.addView(tallyTotalView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32)));
+        root.addView(tallyPanel);
+        refreshTally();
+
         vhistPanel = new LinearLayout(this);
         vhistPanel.setOrientation(LinearLayout.VERTICAL);
         vhistPanel.setVisibility(vhistMode ? View.VISIBLE : View.GONE);
         LinearLayout vtop = new LinearLayout(this);
         vtop.setOrientation(LinearLayout.HORIZONTAL);
+        vhistQueryScroll = new HorizontalScrollView(this);
+        vhistQueryScroll.setHorizontalScrollBarEnabled(false);
+        setBg(vhistQueryScroll, 0xFF101217);
         vhistQueryView = new TextView(this);
         vhistQueryView.setTextSize(13);
         vhistQueryView.setGravity(Gravity.CENTER_VERTICAL);
         vhistQueryView.setPadding(dp(10), 0, dp(10), 0);
         vhistQueryView.setSingleLine(true);
-        setBg(vhistQueryView, 0xFF101217);
+        vhistQueryScroll.addView(vhistQueryView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-        vtop.addView(vhistQueryView, vtlp);
+        vtop.addView(vhistQueryScroll, vtlp);
         vtop.addView(makeKey("VHIST", "\u2715", 0.6f, true));
         vhistPanel.addView(vtop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
         ScrollView vsv = new ScrollView(this);
@@ -477,6 +530,7 @@ public class KeyboardService extends InputMethodService {
                 else if (snipMode) backQuery();
                 else if (dirMode) dirKey("BACK");
                 else if (vhistMode) vhistKey("BACK");
+                else if (tallyMode) tallyKey("BACK");
                 else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
                 ui.postDelayed(this, 55);
             }
@@ -512,14 +566,18 @@ public class KeyboardService extends InputMethodService {
         if (pendingVoice != null && voiceKey(tok)) return;
         if (tok.equals("VDISCARD")) { pendingVoice = null; updateVoice(true); return; }
         if (tok.equals("DIRSAVE")) { saveDirEntry(); return; }
+        if (tok.equals("TALLYSAVE")) { saveTallyEntry(); return; }
+        if (tok.equals("TALLYCLR")) { TallyList.clear(this); refreshTally(); return; }
         if (dirMode && dirKey(tok)) return;
         if (vhistMode && vhistKey(tok)) return;
+        if (tallyMode && tallyKey(tok)) return;
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
             case "MORE": toggleMore(); return;
             case "VHIST": toggleVhist(); return;
             case "DIR": toggleDir(); return;
             case "APPS": toggleApps(); return;
+            case "TALLY": toggleTally(); return;
             case "DRAW": {
                 Intent di = new Intent(this, DrawActivity.class);
                 di.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -628,9 +686,10 @@ public class KeyboardService extends InputMethodService {
     private void refreshVhist() {
         if (vhistList == null || vhistQueryView == null) return;
         if (vhistQuery.isEmpty()) {
-            vhistQueryView.setText("Search by title, or type one then tap Title on an entry");
+            vhistQueryView.setText("Search by title, or type one then tap Title/Note on an entry");
             vhistQueryView.setTextColor(0xFF8A90A0);
         } else { vhistQueryView.setText(vhistQuery); vhistQueryView.setTextColor(Color.WHITE); }
+        if (vhistQueryScroll != null) vhistQueryScroll.post(() -> vhistQueryScroll.fullScroll(View.FOCUS_RIGHT));
         vhistList.removeAllViews();
         if (!vhistMode) return;
         List<String[]> all = VoiceHistory.load(this);
@@ -649,6 +708,7 @@ public class KeyboardService extends InputMethodService {
         for (final String[] e : all) {
             final String name = e[0];
             final String title = e.length >= 3 ? e[2] : "";
+            final String note = e.length >= 4 ? e[3] : "";
             if (!q.isEmpty() && !title.toLowerCase().contains(q)) continue;
             shown++;
             long when = 0;
@@ -663,6 +723,17 @@ public class KeyboardService extends InputMethodService {
             ts.setPadding(dp(10), dp(4), dp(10), dp(2));
             setBg(ts, KEY);
             block.addView(ts, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)));
+            if (!note.isEmpty()) {
+                TextView nv = new TextView(this);
+                nv.setText(note);
+                nv.setTextColor(0xFFB9C0CC);
+                nv.setTextSize(12);
+                nv.setMaxLines(3);
+                nv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                nv.setPadding(dp(10), dp(2), dp(10), dp(4));
+                setBg(nv, KEY);
+                block.addView(nv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
             HorizontalScrollView btnScroll = new HorizontalScrollView(this);
             btnScroll.setHorizontalScrollBarEnabled(false);
             LinearLayout btns = new LinearLayout(this);
@@ -671,6 +742,7 @@ public class KeyboardService extends InputMethodService {
             TextView stop = smallBtn("⏹");
             TextView retry = wideBtn("Transcribe", ACCENT);
             TextView titleBtn = wideBtn("Title", SPECIAL);
+            TextView noteBtn = wideBtn("Note", SPECIAL);
             TextView del = smallBtn("✕");
             play.setOnClickListener(v -> playVoice(name));
             stop.setOnClickListener(v -> stopVoicePlay());
@@ -681,11 +753,18 @@ public class KeyboardService extends InputMethodService {
                 vhistQuery = "";
                 refreshVhist();
             });
-            del.setOnClickListener(v -> { VoiceHistory.remove(this, name); refreshVhist(); });
+            noteBtn.setOnClickListener(v -> {
+                VoiceHistory.setNote(this, name, vhistQuery.trim());
+                toast(vhistQuery.trim().isEmpty() ? "Note cleared" : "Note saved");
+                vhistQuery = "";
+                refreshVhist();
+            });
+            armDelete(del, () -> { VoiceHistory.remove(this, name); refreshVhist(); });
             btns.addView(play);
             btns.addView(stop);
             btns.addView(retry);
             btns.addView(titleBtn);
+            btns.addView(noteBtn);
             btns.addView(del);
             btnScroll.addView(btns);
             block.addView(btnScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)));
@@ -829,6 +908,7 @@ public class KeyboardService extends InputMethodService {
         if (dirList == null || dirQueryView == null) return;
         if (dirQuery.isEmpty()) { dirQueryView.setText("Search, or type: Name, Number"); dirQueryView.setTextColor(0xFF8A90A0); }
         else { dirQueryView.setText(dirQuery); dirQueryView.setTextColor(Color.WHITE); }
+        if (dirQueryScroll != null) dirQueryScroll.post(() -> dirQueryScroll.fullScroll(View.FOCUS_RIGHT));
         dirList.removeAllViews();
         if (!dirMode) return;
         String q = dirQuery.trim().toLowerCase();
@@ -866,7 +946,7 @@ public class KeyboardService extends InputMethodService {
                 wi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 try { startActivity(wi); } catch (Exception ex) { toast("WhatsApp not available"); }
             });
-            del.setOnClickListener(v -> { Directory.remove(this, idx); refreshDir(); });
+            armDelete(del, () -> { Directory.remove(this, idx); refreshDir(); });
             row.addView(call);
             row.addView(wa);
             row.addView(del);
@@ -931,6 +1011,108 @@ public class KeyboardService extends InputMethodService {
             none.setPadding(dp(10), dp(6), dp(10), dp(6));
             appsList.addView(none);
         }
+    }
+
+    /** First tap arms a "Sure?" confirm instead of deleting right away; a second tap within the
+     *  window actually deletes. Avoids a stray tap wiping a directory/voice/tally entry with no undo. */
+    private void armDelete(TextView del, Runnable action) {
+        final boolean[] armed = {false};
+        del.setOnClickListener(v -> {
+            if (armed[0]) { action.run(); return; }
+            armed[0] = true;
+            del.setText("Sure?");
+            setBg(del, REC);
+            ui.postDelayed(() -> {
+                if (armed[0]) { armed[0] = false; del.setText("\u2715"); setBg(del, SPECIAL); }
+            }, 2500);
+        });
+    }
+
+    /* ---------- tally / running-total calculator (enter a number, add it, see the grand total) ---------- */
+
+    private void toggleTally() {
+        tallyMode = !tallyMode;
+        tallyQuery = "";
+        if (tallyPanel != null) tallyPanel.setVisibility(tallyMode ? View.VISIBLE : View.GONE);
+        refreshTally();
+    }
+
+    /** While the tally panel is open, only digits/decimal point go into its entry box - everything
+     *  else (incl. letters) is swallowed so a stray tap can't type into the real field underneath. */
+    private boolean tallyKey(String tok) {
+        switch (tok) {
+            case "BACK": if (!tallyQuery.isEmpty()) { tallyQuery = tallyQuery.substring(0, tallyQuery.length() - 1); refreshTally(); } return true;
+            case "SPACE": case "ENTER": return true;
+            case "-":
+                if (tallyQuery.isEmpty()) { tallyQuery = "-"; refreshTally(); }
+                return true;
+            case ".":
+                if (!tallyQuery.contains(".")) { tallyQuery += "."; refreshTally(); }
+                return true;
+            default:
+                if (tok.length() == 1 && Character.isDigit(tok.charAt(0))) { tallyQuery += tok; refreshTally(); }
+                return true;
+        }
+    }
+
+    private void saveTallyEntry() {
+        String v = tallyQuery.trim();
+        double amt;
+        try { amt = Double.parseDouble(v); } catch (Exception e) { toast("Type a number first"); return; }
+        if (amt == 0) { toast("Type a number first"); return; }
+        TallyList.add(this, v);
+        tallyQuery = "";
+        refreshTally();
+    }
+
+    private void refreshTally() {
+        if (tallyList == null || tallyQueryView == null) return;
+        if (tallyQuery.isEmpty()) { tallyQueryView.setText("Type a number, then tap + Add"); tallyQueryView.setTextColor(0xFF8A90A0); }
+        else { tallyQueryView.setText(tallyQuery); tallyQueryView.setTextColor(Color.WHITE); }
+        if (tallyQueryScroll != null) tallyQueryScroll.post(() -> tallyQueryScroll.fullScroll(View.FOCUS_RIGHT));
+        tallyList.removeAllViews();
+        if (!tallyMode) return;
+        List<String> all = TallyList.load(this);
+        for (int i = 0; i < all.size(); i++) {
+            final int idx = i;
+            final String amt = all.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView info = new TextView(this);
+            info.setText(amt);
+            info.setSingleLine(true);
+            info.setTextColor(Color.WHITE);
+            info.setTextSize(15);
+            info.setPadding(dp(10), 0, dp(6), 0);
+            setBg(info, KEY);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            row.addView(info, ilp);
+            TextView del = smallBtn("\u2715");
+            armDelete(del, () -> { TallyList.remove(this, idx); refreshTally(); });
+            row.addView(del);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+            rlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            tallyList.addView(row, rlp);
+        }
+        if (all.isEmpty()) {
+            TextView none = new TextView(this);
+            none.setText("No entries yet.");
+            none.setTextColor(0xFF8A90A0);
+            none.setTextSize(13);
+            none.setPadding(dp(10), dp(6), dp(10), dp(6));
+            tallyList.addView(none);
+        }
+        if (tallyTotalView != null) {
+            double total = TallyList.total(all);
+            tallyTotalView.setText("Total: " + trimZeros(total) + "   (" + all.size() + ")");
+        }
+    }
+
+    /** Drops a trailing ".00" so whole-number totals don't show fake decimal precision. */
+    private String trimZeros(double v) {
+        if (v == Math.rint(v) && !Double.isInfinite(v)) return String.valueOf((long) v);
+        return String.format(java.util.Locale.getDefault(), "%.2f", v);
     }
 
     private void toggleSnip() {
@@ -1142,32 +1324,6 @@ public class KeyboardService extends InputMethodService {
 
     /* ---------- hidden video recording (long press the camera key) ---------- */
 
-    private int savedSysVol = -1, savedSysVol2 = -1;
-
-    /** Some devices play a start/stop video "beep" through the system sound stream, separate from
-     *  the photo shutter click (which enableShutterSound handles). Silencing the stream for the
-     *  duration of the capture is the only general way to stop it app-side. */
-    private void muteSystemSound() {
-        android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        if (am == null) return;
-        try {
-            savedSysVol = am.getStreamVolume(android.media.AudioManager.STREAM_SYSTEM);
-            am.setStreamVolume(android.media.AudioManager.STREAM_SYSTEM, 0, 0);
-        } catch (Exception ignored) { }
-        try {
-            savedSysVol2 = am.getStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION);
-            am.setStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION, 0, 0);
-        } catch (Exception ignored) { }
-    }
-
-    private void restoreSystemSound() {
-        android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        if (am == null) return;
-        try { if (savedSysVol >= 0) am.setStreamVolume(android.media.AudioManager.STREAM_SYSTEM, savedSysVol, 0); } catch (Exception ignored) { }
-        try { if (savedSysVol2 >= 0) am.setStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION, savedSysVol2, 0); } catch (Exception ignored) { }
-        savedSysVol = savedSysVol2 = -1;
-    }
-
     private android.hardware.Camera vcam;
     private MediaRecorder vrec;
     private File vfile;
@@ -1192,7 +1348,6 @@ public class KeyboardService extends InputMethodService {
                 android.hardware.Camera.getCameraInfo(i, ci);
                 if (ci.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_BACK) { id = i; break; }
             }
-            muteSystemSound();
             vcam = android.hardware.Camera.open(id);
             if (Build.VERSION.SDK_INT >= 17) { try { vcam.enableShutterSound(false); } catch (Exception ignored) { } }
             vcam.setPreviewTexture(new android.graphics.SurfaceTexture(11));    // hidden, nothing is shown
@@ -1212,12 +1367,9 @@ public class KeyboardService extends InputMethodService {
             vrec.setOnInfoListener((mr, what, extra) -> { });
             vrec.prepare();
             vrec.start();
-            ui.postDelayed(this::restoreSystemSound, 700);     // past the start beep, keep system sound muted no longer than needed
             vrecording = true;
             if (camKey != null) setBg(camKey, REC);
-            
         } catch (Exception e) {
-            restoreSystemSound();
             releaseVideo();
             toast("Could not start the video");
         }
@@ -1232,11 +1384,9 @@ public class KeyboardService extends InputMethodService {
     }
 
     private void stopVideo() {
-        muteSystemSound();
         boolean ok = true;
         try { vrec.stop(); } catch (RuntimeException e) { ok = false; }
         releaseVideo();
-        ui.postDelayed(this::restoreSystemSound, 700);
         if (!ok || vfile == null || !vfile.exists() || vfile.length() < 1000) { vfile.delete(); return; }
         final File f = vfile;
         

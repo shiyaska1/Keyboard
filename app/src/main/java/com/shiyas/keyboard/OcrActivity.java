@@ -22,14 +22,26 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import java.io.IOException;
 import java.io.InputStream;
 
-/** Pick a photo from the gallery, read its text on-device (ML Kit, no API key, no network),
- *  then let the user correct it before it goes into the keyboard's editable preview box. */
+/** Scan a page with the camera, or pick a photo from the gallery; either way its text is read
+ *  on-device (ML Kit, no API key, no network), then the user can correct it before it goes into
+ *  the keyboard's editable preview box. */
 public class OcrActivity extends Activity {
     private static final int REQ_PICK = 501;
+    private static final int REQ_CAM = 502;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        new AlertDialog.Builder(this)
+                .setTitle("Read text from...")
+                .setItems(new CharSequence[]{"Scanner (camera)", "Gallery"}, (d, which) -> {
+                    if (which == 0) openCamera(); else openGallery();
+                })
+                .setOnCancelListener(d -> finish())
+                .show();
+    }
+
+    private void openGallery() {
         Intent pick;
         if (Build.VERSION.SDK_INT >= 33) {
             pick = new Intent(MediaStore.ACTION_PICK_IMAGES);
@@ -45,20 +57,45 @@ public class OcrActivity extends Activity {
         }
     }
 
+    /** No EXTRA_OUTPUT, so the camera app hands back a small preview bitmap in the result instead of
+     *  a file Uri - good enough for OCR, and avoids needing a FileProvider for this feature. */
+    private void openCamera() {
+        Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        try {
+            startActivityForResult(cam, REQ_CAM);
+        } catch (Exception e) {
+            Toast.makeText(this, "No camera app found", Toast.LENGTH_SHORT).show();
+            finish();
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_PICK || resultCode != RESULT_OK || data == null || data.getData() == null) {
+        if (resultCode != RESULT_OK || data == null) { finish(); return; }
+        if (requestCode == REQ_PICK) {
+            if (data.getData() == null) { finish(); return; }
+            Bitmap bmp = decodeDownsampled(data.getData());
+            if (bmp == null) {
+                Toast.makeText(this, "Could not open that image", Toast.LENGTH_SHORT).show();
+                finish();
+                return;
+            }
+            recognize(bmp);
+        } else if (requestCode == REQ_CAM) {
+            Object extra = data.getExtras() != null ? data.getExtras().get("data") : null;
+            if (!(extra instanceof Bitmap)) {
+                Toast.makeText(this, "Could not read the photo", Toast.LENGTH_SHORT).show();
+                finish();
+                return;
+            }
+            recognize((Bitmap) extra);
+        } else {
             finish();
-            return;
         }
-        Uri uri = data.getData();
-        Bitmap bmp = decodeDownsampled(uri);
-        if (bmp == null) {
-            Toast.makeText(this, "Could not open that image", Toast.LENGTH_SHORT).show();
-            finish();
-            return;
-        }
+    }
+
+    private void recognize(Bitmap bmp) {
         Toast.makeText(this, "Reading text...", Toast.LENGTH_SHORT).show();
         TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         InputImage image = InputImage.fromBitmap(bmp, 0);
