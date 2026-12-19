@@ -14,3 +14,4 @@ Download it from the **Releases** page (`latest`) or from the run's **Artifacts*
 
 Mic key: tap to start, tap again to stop - the transcribed text is typed into the current field.
 Globe key: switch back to your normal keyboard.
+
