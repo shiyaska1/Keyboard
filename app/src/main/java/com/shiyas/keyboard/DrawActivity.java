@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -22,12 +23,14 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 
 /** A simple finger-drawing canvas: keyboard hides, this opens full screen, draw, then Save sends
  *  the picture to the gallery as a PNG and - when the field being typed into accepts a picture
- *  (e.g. a WhatsApp chat box) - inserts it there directly. */
+ *  (e.g. a WhatsApp chat box) - inserts it there directly. "Photo" loads a gallery picture to mark. */
 public class DrawActivity extends Activity {
+    private static final int REQ_PHOTO = 601;
     private DrawView canvas;
 
     @Override
@@ -50,9 +53,10 @@ public class DrawActivity extends Activity {
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.addView(barBtn("Photo", v -> pickPhoto()));
         bar.addView(barBtn("Clear", v -> canvas.clear()));
         bar.addView(barBtn("Cancel", v -> finish()));
-        bar.addView(barBtn("Save", v -> save()));
+        bar.addView(barBtn("Insert", v -> save()));
         root.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
 
         setContentView(root);
@@ -90,6 +94,72 @@ public class DrawActivity extends Activity {
         return t;
     }
 
+    /** Pick a gallery picture to draw marks on. */
+    private void pickPhoto() {
+        Intent pick;
+        if (Build.VERSION.SDK_INT >= 33) {
+            pick = new Intent(MediaStore.ACTION_PICK_IMAGES);
+        } else {
+            pick = new Intent(Intent.ACTION_GET_CONTENT);
+            pick.setType("image/*");
+        }
+        try {
+            startActivityForResult(pick, REQ_PHOTO);
+        } catch (Exception e) {
+            Toast.makeText(this, "No gallery app found", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PHOTO || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri uri = data.getData();
+        new Thread(() -> {
+            Bitmap b = loadPhoto(uri);
+            runOnUiThread(() -> {
+                if (b == null) Toast.makeText(this, "Could not open that image", Toast.LENGTH_SHORT).show();
+                else canvas.setPhoto(b);
+            });
+        }).start();
+    }
+
+    /** Decode a photo upright and no larger than about 2000 px. */
+    private Bitmap loadPhoto(Uri uri) {
+        final int max = 2000;
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                return android.graphics.ImageDecoder.decodeBitmap(
+                        android.graphics.ImageDecoder.createSource(getContentResolver(), uri), (dec, info, src) -> {
+                            dec.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                            int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                            float k = max / (float) Math.max(w, h);
+                            if (k < 1) dec.setTargetSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+                        });
+            }
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            try (InputStream in = getContentResolver().openInputStream(uri)) { BitmapFactory.decodeStream(in, null, o); }
+            o.inSampleSize = 1;
+            while (Math.max(o.outWidth, o.outHeight) / o.inSampleSize > max) o.inSampleSize *= 2;
+            o.inJustDecodeBounds = false;
+            Bitmap b;
+            try (InputStream in = getContentResolver().openInputStream(uri)) { b = BitmapFactory.decodeStream(in, null, o); }
+            if (b == null) return null;
+            int turn = 0;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                int e = new android.media.ExifInterface(in).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1);
+                turn = e == 6 ? 90 : e == 3 ? 180 : e == 8 ? 270 : 0;
+            } catch (Exception ignored) { }
+            if (turn == 0) return b;
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.postRotate(turn);
+            return Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
     private void save() {
         Bitmap bmp = canvas.export();
         if (bmp == null) { Toast.makeText(this, "Nothing drawn", Toast.LENGTH_SHORT).show(); return; }
@@ -100,7 +170,8 @@ public class DrawActivity extends Activity {
                     Toast.makeText(this, "Could not save the drawing", Toast.LENGTH_SHORT).show();
                 } else if (Build.VERSION.SDK_INT >= 29) {
                     // A MediaStore content:// Uri can be safely shared into another app's field.
-                    KeyboardService.deliverImage(uri);
+                    if (!KeyboardService.deliverImage(uri))
+                        Toast.makeText(this, "Saved to the gallery", Toast.LENGTH_SHORT).show();
                 } else {
                     // Older Android: a bare file Uri can't be safely handed to another app here
                     // (FileUriExposedException), so just confirm the gallery save.
@@ -145,6 +216,8 @@ public class DrawActivity extends Activity {
         private int color = Color.BLACK;
         private Bitmap backing;
         private Canvas backingCanvas;
+        private Bitmap photo;
+        private android.graphics.Rect photoRect;     // where the photo sits on the canvas
 
         DrawView(android.content.Context c) {
             super(c);
@@ -156,12 +229,37 @@ public class DrawActivity extends Activity {
         void clear() {
             paths.clear();
             colors.clear();
-            if (backingCanvas != null) backingCanvas.drawColor(Color.WHITE);
+            repaint();
+        }
+
+        /** Put a photo under the drawing; marks default to red so they show up on it. */
+        void setPhoto(Bitmap b) {
+            photo = b;
+            if (color == Color.BLACK) color = 0xFFE5342A;
+            repaint();
+        }
+
+        /** Rebuild the picture: white, then the photo fitted to the middle, then every stroke. */
+        private void repaint() {
+            if (backingCanvas == null) return;
+            backingCanvas.drawColor(Color.WHITE);
+            photoRect = null;
+            if (photo != null) {
+                int w = backing.getWidth(), h = backing.getHeight();
+                float k = Math.min(w / (float) photo.getWidth(), h / (float) photo.getHeight());
+                int pw = Math.max(1, Math.round(photo.getWidth() * k)), ph = Math.max(1, Math.round(photo.getHeight() * k));
+                int l = Math.max(0, (w - pw) / 2), t = Math.max(0, (h - ph) / 2);
+                photoRect = new android.graphics.Rect(l, t, Math.min(w, l + pw), Math.min(h, t + ph));
+                backingCanvas.drawBitmap(photo, null, photoRect, new Paint(Paint.FILTER_BITMAP_FLAG));
+            }
+            for (int i = 0; i < paths.size(); i++) backingCanvas.drawPath(paths.get(i), strokePaint(colors.get(i)));
             invalidate();
         }
 
         Bitmap export() {
-            return backing;
+            if (backing == null || (paths.isEmpty() && photo == null)) return null;
+            if (photoRect == null) return backing;
+            return Bitmap.createBitmap(backing, photoRect.left, photoRect.top, photoRect.width(), photoRect.height());
         }
 
         @Override
@@ -170,7 +268,7 @@ public class DrawActivity extends Activity {
             if (w > 0 && h > 0) {
                 backing = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                 backingCanvas = new Canvas(backing);
-                backingCanvas.drawColor(Color.WHITE);
+                repaint();
             }
         }
 
@@ -181,6 +279,7 @@ public class DrawActivity extends Activity {
                 case MotionEvent.ACTION_DOWN:
                     current = new Path();
                     current.moveTo(x, y);
+                    current.lineTo(x + 0.1f, y);   // so a single touch leaves a dot
                     paths.add(current);
                     colors.add(color);
                     return true;

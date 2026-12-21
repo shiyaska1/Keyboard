@@ -118,9 +118,16 @@ public class KeyboardService extends InputMethodService {
     }
 
     @Override
+    public void onStartInput(EditorInfo info, boolean restarting) {
+        super.onStartInput(info, restarting);
+        if (pendingImage != null) schedulePendingImage(300);
+    }
+
+    @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
         editor = info;
+        if (pendingImage != null) schedulePendingImage(300);
         if (!restarting) {
             int cls = info == null ? 0 : (info.inputType & InputType.TYPE_MASK_CLASS);
             boolean numeric = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
@@ -210,7 +217,7 @@ public class KeyboardService extends InputMethodService {
         voiceRow.addView(voiceScroll, vlp);
         voiceRow.addView(makeKey("VLEFT", "\u25C0", 0.6f, true));
         voiceRow.addView(makeKey("VRIGHT", "\u25B6", 0.6f, true));
-        voiceRow.addView(makeKey("VCOPY", "\uD83D\uDCCB", 0.7f, true));
+        voiceRow.addView(makeKey("VCOPY", "Copy", 1.2f, true));
         voiceRow.addView(makeKey("VAPPLY", "Apply", 1.2f, true));
         voiceRow.addView(makeKey("VDISCARD", "\u2715", 0.6f, true));
         root.addView(voiceRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 92)));
@@ -556,11 +563,7 @@ public class KeyboardService extends InputMethodService {
             return;
         }
         if (tok.equals("VCOPY")) {
-            if (pendingVoice != null && !pendingVoice.isEmpty()) {
-                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("text", pendingVoice));
-                toast("Copied");
-            }
+            if (pendingVoice != null) copyText(pendingVoice);
             return;
         }
         if (pendingVoice != null && voiceKey(tok)) return;
@@ -579,6 +582,8 @@ public class KeyboardService extends InputMethodService {
             case "APPS": toggleApps(); return;
             case "TALLY": toggleTally(); return;
             case "DRAW": {
+                imageTarget = editor == null ? null : editor.packageName;
+                pendingImage = null;
                 Intent di = new Intent(this, DrawActivity.class);
                 di.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(di);
@@ -683,6 +688,14 @@ public class KeyboardService extends InputMethodService {
         return t;
     }
 
+    private void copyText(String text) {
+        if (text.isEmpty()) return;
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) return;
+        cm.setPrimaryClip(ClipData.newPlainText("text", text));
+        toast("Copied");
+    }
+
     private void refreshVhist() {
         if (vhistList == null || vhistQueryView == null) return;
         if (vhistQuery.isEmpty()) {
@@ -709,6 +722,7 @@ public class KeyboardService extends InputMethodService {
             final String name = e[0];
             final String title = e.length >= 3 ? e[2] : "";
             final String note = e.length >= 4 ? e[3] : "";
+            final String said = e.length >= 5 ? e[4] : "";   // the transcribed text, once there is one
             if (!q.isEmpty() && !title.toLowerCase().contains(q)) continue;
             shown++;
             long when = 0;
@@ -733,6 +747,17 @@ public class KeyboardService extends InputMethodService {
                 nv.setPadding(dp(10), dp(2), dp(10), dp(4));
                 setBg(nv, KEY);
                 block.addView(nv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
+            if (!said.isEmpty()) {
+                TextView tv = new TextView(this);
+                tv.setText(said);
+                tv.setTextColor(Color.WHITE);
+                tv.setTextSize(14);
+                tv.setMaxLines(4);
+                tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                tv.setPadding(dp(10), dp(4), dp(10), dp(6));
+                setBg(tv, 0xFF14301F);
+                block.addView(tv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             }
             HorizontalScrollView btnScroll = new HorizontalScrollView(this);
             btnScroll.setHorizontalScrollBarEnabled(false);
@@ -763,6 +788,11 @@ public class KeyboardService extends InputMethodService {
             btns.addView(play);
             btns.addView(stop);
             btns.addView(retry);
+            if (!said.isEmpty()) {
+                TextView copy = wideBtn("Copy", ACCENT);
+                copy.setOnClickListener(v -> copyText(said));
+                btns.addView(copy);
+            }
             btns.addView(titleBtn);
             btns.addView(noteBtn);
             btns.addView(del);
@@ -1288,32 +1318,64 @@ public class KeyboardService extends InputMethodService {
         });
     }
 
-    /** Called by DrawActivity after it has saved the drawing to the gallery; tries to hand the
-     *  picture straight to the field being typed into (works in apps like WhatsApp that accept a
-     *  rich-content image), falling back to just telling the user it is in the gallery. */
-    static void deliverImage(android.net.Uri uri) {
+    /* The drawing page has the focus when Insert is pressed, so the picture has to wait until the
+     * field it was opened from (e.g. the WhatsApp message box) is connected to the keyboard again. */
+    private static final long IMAGE_WAIT_MS = 30000;
+    private android.net.Uri pendingImage;
+    private long pendingImageUntil;
+    private String imageTarget;                      // package of the field the drawing page was opened from
+    private final Runnable insertPending = this::tryPendingImage;
+    private final Runnable imageHint = () -> { if (pendingImage != null) toast("Tap the message box to insert the picture"); };
+
+    /** Called by DrawActivity after it has saved the drawing to the gallery. False = keyboard not running. */
+    static boolean deliverImage(android.net.Uri uri) {
         KeyboardService s = instance;
-        if (s == null || uri == null) return;
-        s.ui.post(() -> s.tryCommitImage(uri));
+        if (s == null || uri == null) return false;
+        s.ui.post(() -> {
+            s.pendingImage = uri;
+            s.pendingImageUntil = System.currentTimeMillis() + IMAGE_WAIT_MS;
+            s.schedulePendingImage(700);
+            s.ui.removeCallbacks(s.imageHint);
+            s.ui.postDelayed(s.imageHint, 2500);
+        });
+        return true;
     }
 
-    private void tryCommitImage(android.net.Uri uri) {
+    private void schedulePendingImage(long delay) {
+        ui.removeCallbacks(insertPending);
+        ui.postDelayed(insertPending, delay);
+    }
+
+    private void tryPendingImage() {
+        android.net.Uri uri = pendingImage;
+        if (uri == null) return;
+        if (System.currentTimeMillis() > pendingImageUntil) { pendingImage = null; return; }
+        EditorInfo ei = getCurrentInputEditorInfo();
         InputConnection ic = getCurrentInputConnection();
-        boolean supported = false;
-        if (Build.VERSION.SDK_INT >= 25 && editor != null && editor.contentMimeTypes != null) {
-            for (String m : editor.contentMimeTypes) if (m != null && m.startsWith("image/")) { supported = true; break; }
-        }
-        if (supported && ic != null) {
-            try {
-                android.view.inputmethod.InputContentInfo info = new android.view.inputmethod.InputContentInfo(
-                        uri, new android.content.ClipDescription("drawing", new String[]{"image/png"}), null);
-                boolean ok = ic.commitContent(info, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);
-                toast(ok ? "Picture inserted" : "Saved to the gallery");
-            } catch (Exception e) {
-                toast("Saved to the gallery");
+        // Not back in the original app's text field yet: onStartInput calls this again when it is.
+        if (ic == null || ei == null || ei.inputType == InputType.TYPE_NULL
+                || (imageTarget != null && !imageTarget.equals(ei.packageName))) return;
+        pendingImage = null;
+        boolean ok = false;
+        if (Build.VERSION.SDK_INT >= 25 && ei.contentMimeTypes != null) {
+            for (String m : ei.contentMimeTypes) {
+                if (m == null || !android.content.ClipDescription.compareMimeTypes("image/png", m)) continue;
+                try {
+                    ok = ic.commitContent(new android.view.inputmethod.InputContentInfo(uri,
+                                    new android.content.ClipDescription("drawing", new String[]{"image/png"}), null),
+                            InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);
+                } catch (Exception ignored) { }
+                break;
             }
-        } else {
-            toast("Saved to the gallery (this field can't take a picture directly - attach it manually)");
+        }
+        if (ok) { toast("Picture inserted"); return; }
+        // The field refuses pictures from a keyboard: leave it on the clipboard, one Paste away.
+        try {
+            ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(
+                    android.content.ClipData.newUri(getContentResolver(), "drawing", uri));
+            toast("Picture copied - long-press the box and choose Paste");
+        } catch (Exception e) {
+            toast("Saved to the gallery - attach it from there");
         }
     }
 
@@ -1514,6 +1576,8 @@ public class KeyboardService extends InputMethodService {
                 if (micKey != null) micKey.setText("🎤");
                 if (er != null) { toast(er); return; }
                 if (t == null || t.isEmpty()) { toast("No speech found"); return; }
+                VoiceHistory.setText(this, f.getName(), t);
+                refreshVhist();
                 pendingVoice = pendingVoice == null ? t : pendingVoice + " " + t;
                 vCursor = pendingVoice.length();
                 updateVoice(true);
