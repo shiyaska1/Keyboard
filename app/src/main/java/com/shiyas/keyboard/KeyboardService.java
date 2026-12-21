@@ -156,6 +156,7 @@ public class KeyboardService extends InputMethodService {
             boolean numeric = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
                     || cls == InputType.TYPE_CLASS_DATETIME;
             layer = numeric ? "pad" : "abc"; shift = false; caps = false;
+            typedHere.setLength(0);
         }
         if (keysArea != null) render();
         if (suggest != null) suggest.load();
@@ -214,10 +215,9 @@ public class KeyboardService extends InputMethodService {
         return suggestRow;
     }
 
-    /** Ordinary text only: never passwords, e-mail or web addresses, numbers, or fields that ask for no suggestions. */
+    /** Ordinary text only: never passwords, e-mail or web addresses, or numbers. */
     private boolean suggestField() {
         if (editor == null || (editor.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
-        if ((editor.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return false;
         switch (editor.inputType & InputType.TYPE_MASK_VARIATION) {
             case InputType.TYPE_TEXT_VARIATION_PASSWORD:
             case InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:
@@ -229,6 +229,14 @@ public class KeyboardService extends InputMethodService {
             default:
                 return true;
         }
+    }
+
+    /** Keys pressed since the box was opened, for apps that will not tell the keyboard what is in the box. */
+    private final StringBuilder typedHere = new StringBuilder();
+
+    private CharSequence textBefore(InputConnection ic) {
+        CharSequence b = ic == null ? null : ic.getTextBeforeCursor(80, 0);
+        return b != null ? b : typedHere.toString();
     }
 
     private boolean typingInField() {
@@ -246,7 +254,7 @@ public class KeyboardService extends InputMethodService {
         suggestRow.setVisibility(on ? View.VISIBLE : View.GONE);
         if (!on) return;
         InputConnection ic = getCurrentInputConnection();
-        CharSequence b = ic == null ? null : ic.getTextBeforeCursor(80, 0);
+        CharSequence b = textBefore(ic);
         CharSequence a = ic == null ? null : ic.getTextAfterCursor(1, 0);
         java.util.List<String> words = java.util.Collections.emptyList();
         if (b != null && (a == null || a.length() == 0 || !Suggest.wordChar(a.charAt(0)))) {      // not inside a word
@@ -258,7 +266,7 @@ public class KeyboardService extends InputMethodService {
 
     private void useSuggestion(String word) {
         InputConnection ic = getCurrentInputConnection();
-        CharSequence b = ic == null || word.isEmpty() ? null : ic.getTextBeforeCursor(80, 0);
+        CharSequence b = ic == null || word.isEmpty() ? null : textBefore(ic);
         if (b == null) return;
         String[] t = Suggest.tail(b);
         String typed = t[1];
@@ -270,6 +278,8 @@ public class KeyboardService extends InputMethodService {
             ic.commitText(word + " ", 1);
             ic.endBatchEdit();
         }
+        typedHere.setLength(0);
+        typedHere.append(word).append(' ');
         if (mayLearn()) suggest.learn(t[0], word);
         if (shift && !caps) { shift = false; render(); }
         scheduleSuggest();
@@ -277,13 +287,14 @@ public class KeyboardService extends InputMethodService {
 
     private boolean mayLearn() {
         return suggest != null && suggestField()
+                && (editor.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) == 0
                 && (editor.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0;
     }
 
     /** Called just before a space, full stop, Enter... ends the word at the cursor. */
     private void learnTyped(InputConnection ic) {
         if (ic == null || !mayLearn()) return;
-        CharSequence b = ic.getTextBeforeCursor(80, 0);
+        CharSequence b = textBefore(ic);
         if (b == null) return;
         String[] t = Suggest.tail(b);
         if (!t[1].isEmpty()) suggest.learn(t[0], t[1]);
@@ -758,8 +769,11 @@ public class KeyboardService extends InputMethodService {
                 render();
                 return;
             }
-            case "BACK": sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); return;
-            case "SPACE": learnTyped(ic); if (ic != null) ic.commitText(" ", 1); return;
+            case "BACK":
+                if (typedHere.length() > 0) typedHere.setLength(typedHere.length() - 1);
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                return;
+            case "SPACE": learnTyped(ic); typedHere.append(' '); if (ic != null) ic.commitText(" ", 1); return;
             case "ENTER": enter(ic); return;
             case "CAM": {
                 Intent ci = new Intent(this, SnapActivity.class);
@@ -788,6 +802,7 @@ public class KeyboardService extends InputMethodService {
                 String ch = tok;
                 if (tok.length() == 1 && !Suggest.wordChar(tok.charAt(0))) learnTyped(ic);
                 if (layer.equals("abc") && (shift || caps)) ch = tok.toUpperCase();
+                typedHere.append(ch);
                 ic.commitText(ch, 1);
                 if (shift && !caps) { shift = false; render(); }
         }
@@ -1419,6 +1434,7 @@ public class KeyboardService extends InputMethodService {
 
     private void enter(InputConnection ic) {
         learnTyped(ic);
+        typedHere.setLength(0);
         if (editor != null && ic != null) {
             int action = editor.imeOptions & EditorInfo.IME_MASK_ACTION;
             boolean multi = (editor.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;

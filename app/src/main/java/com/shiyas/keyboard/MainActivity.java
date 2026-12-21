@@ -185,6 +185,9 @@ public class MainActivity extends Activity {
             startActivityForResult(Intent.createChooser(gi, "Choose the backup file"), REQ_RESTORE);
         }));
 
+        try {
+            setTitle(getString(R.string.app_name) + "  v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+        } catch (Exception ignored) { }
         setContentView(sv);
     }
 
