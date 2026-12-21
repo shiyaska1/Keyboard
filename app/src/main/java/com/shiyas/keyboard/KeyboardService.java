@@ -83,6 +83,7 @@ public class KeyboardService extends InputMethodService {
     private TextView queryView;
     private boolean snipMode;
     private String pendingVoice;
+    private boolean voiceReplace;                    // the next transcript replaces the preview instead of joining it
     private LinearLayout voiceRow;
     private TextView voiceText;
     private ScrollView voiceScroll;
@@ -96,9 +97,31 @@ public class KeyboardService extends InputMethodService {
     private void commitLong(String s) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) { toast("Tap a text field first"); return; }
+        ic.finishComposingText();       // nothing half-typed may be left for the app to merge with this text
+        if (pasteField()) { pasteLong(ic, s); return; }
         ic.beginBatchEdit();
         for (int i = 0; i < s.length(); i += 30000) ic.commitText(s.substring(i, Math.min(s.length(), i + 30000)), 1);
         ic.endBatchEdit();
+    }
+
+    /** The Claude app and web-page editors can repeat words when a long text arrives as typing; a paste
+     *  reaches them as one single edit. */
+    private boolean pasteField() {
+        EditorInfo ei = getCurrentInputEditorInfo();
+        if (ei == null) return false;
+        if ("com.anthropic.claude".equals(ei.packageName)) return true;
+        return (ei.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
+                && (ei.inputType & InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+    }
+
+    /** Never followed by an automatic commitText: some apps paste and still report false, and a second
+     *  insert would be the very repetition this avoids. The text stays on the clipboard instead. */
+    private void pasteLong(InputConnection ic, String s) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) { ic.commitText(s, 1); return; }
+        cm.setPrimaryClip(ClipData.newPlainText("text", s));
+        ic.performContextMenuAction(android.R.id.paste);
+        toast("Pasted - if it did not appear, long-press the box and choose Paste");
     }
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
@@ -563,7 +586,7 @@ public class KeyboardService extends InputMethodService {
             return;
         }
         if (tok.equals("VCOPY")) {
-            if (pendingVoice != null) copyText(pendingVoice);
+            if (pendingVoice != null) { copyText(pendingVoice); voiceReplace = true; }   // already used
             return;
         }
         if (pendingVoice != null && voiceKey(tok)) return;
@@ -840,6 +863,7 @@ public class KeyboardService extends InputMethodService {
         if (busy) { toast("Please wait"); return; }
         File f = new File(VoiceHistory.dir(this), name);
         if (!f.exists()) { toast("Recording missing"); return; }
+        voiceReplace = true;
         transcribeFileAsync(f);
     }
 
@@ -1574,11 +1598,14 @@ public class KeyboardService extends InputMethodService {
             ui.post(() -> {
                 busy = false;
                 if (micKey != null) micKey.setText("🎤");
-                if (er != null) { toast(er); return; }
-                if (t == null || t.isEmpty()) { toast("No speech found"); return; }
+                if (er != null) { voiceReplace = false; toast(er); return; }
+                if (t == null || t.isEmpty()) { voiceReplace = false; toast("No speech found"); return; }
                 VoiceHistory.setText(this, f.getName(), t);
                 refreshVhist();
-                pendingVoice = pendingVoice == null ? t : pendingVoice + " " + t;
+                boolean join = pendingVoice != null && !pendingVoice.isEmpty() && !voiceReplace;
+                voiceReplace = false;
+                pendingVoice = join ? pendingVoice + " " + t : t;
+                if (join) toast("Added after the earlier text (\u2715 clears it)");
                 vCursor = pendingVoice.length();
                 updateVoice(true);
             });
