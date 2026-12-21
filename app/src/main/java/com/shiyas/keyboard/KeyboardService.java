@@ -1488,15 +1488,18 @@ public class KeyboardService extends InputMethodService {
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 
     /** Called by OcrActivity once the user approves the recognized (and possibly corrected) text;
-     *  it reuses the same editable preview box as voice typing (Apply / Copy / Discard). */
-    static void deliverOcrText(String text) {
+     *  it reuses the same editable preview box as voice typing (Apply / Copy / Discard). Returns
+     *  false when the keyboard isn't the active input right now (e.g. opened via Share from another
+     *  app) - OcrActivity falls back to the clipboard in that case. */
+    static boolean deliverOcrText(String text) {
         KeyboardService s = instance;
-        if (s == null || text == null || text.trim().isEmpty()) return;
+        if (s == null || text == null || text.trim().isEmpty()) return false;
         s.ui.post(() -> {
             s.pendingVoice = s.pendingVoice == null ? text.trim() : s.pendingVoice + " " + text.trim();
             s.vCursor = s.pendingVoice.length();
             s.updateVoice(true);
         });
+        return true;
     }
 
     /* The drawing page has the focus when Insert is pressed, so the picture has to wait until the

@@ -51,10 +51,17 @@
 
         <activity
             android:name=".OcrActivity"
-            android:exported="false"
+            android:exported="true"
             android:excludeFromRecents="true"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            <!-- Lets "Share" from Gallery/Files/WhatsApp etc. send a photo straight here for OCR. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".DrawActivity"
