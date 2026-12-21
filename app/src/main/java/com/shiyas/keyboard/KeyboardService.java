@@ -158,10 +158,14 @@ public class KeyboardService extends InputMethodService {
             layer = numeric ? "pad" : "abc"; shift = false; caps = false;
         }
         if (keysArea != null) render();
+        if (suggest != null) suggest.load();
+        scheduleSuggest();
     }
 
     @Override
     public void onDestroy() {
+        ui.removeCallbacks(suggestNow);
+        if (suggest != null) suggest.save();
         stopRepeat();
         releaseRecorder();
         if (vrecording) { try { vrec.stop(); } catch (RuntimeException ignored) { } }
@@ -169,6 +173,132 @@ public class KeyboardService extends InputMethodService {
         if (vPlayer != null) { try { vPlayer.release(); } catch (Exception ignored) { } vPlayer = null; }
         if (instance == this) instance = null;
         super.onDestroy();
+    }
+
+    /* ---------- word suggestions (top row) ---------- */
+
+    private Suggest suggest;
+    private LinearLayout suggestRow;
+    private final TextView[] suggestCells = new TextView[3];
+    private final Runnable suggestNow = this::refreshSuggest;
+
+    private View suggestBar() {
+        if (suggest == null) suggest = new Suggest(this);
+        suggest.load();
+        suggestRow = new LinearLayout(this);
+        suggestRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 3; i++) {
+            TextView t = new TextView(this);
+            t.setGravity(Gravity.CENTER);
+            t.setTextColor(Color.WHITE);
+            t.setTextSize(16);
+            t.setSingleLine(true);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            setBg(t, KEY);
+            t.setOnClickListener(v -> useSuggestion(((TextView) v).getText().toString()));
+            t.setOnLongClickListener(v -> {
+                String w = ((TextView) v).getText().toString();
+                if (w.isEmpty()) return true;
+                suggest.forget(w);
+                toast("Forgot \"" + w + "\"");
+                scheduleSuggest();
+                return true;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            suggestRow.addView(t, lp);
+            suggestCells[i] = t;
+        }
+        suggestRow.setVisibility(suggestField() ? View.VISIBLE : View.GONE);
+        scheduleSuggest();
+        return suggestRow;
+    }
+
+    /** Ordinary text only: never passwords, e-mail or web addresses, numbers, or fields that ask for no suggestions. */
+    private boolean suggestField() {
+        if (editor == null || (editor.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
+        if ((editor.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return false;
+        switch (editor.inputType & InputType.TYPE_MASK_VARIATION) {
+            case InputType.TYPE_TEXT_VARIATION_PASSWORD:
+            case InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:
+            case InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD:
+            case InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS:
+            case InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS:
+            case InputType.TYPE_TEXT_VARIATION_URI:
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    private boolean typingInField() {
+        return pendingVoice == null && !snipMode && !dirMode && !vhistMode && !tallyMode && !appsMode;
+    }
+
+    private void scheduleSuggest() {
+        ui.removeCallbacks(suggestNow);
+        ui.postDelayed(suggestNow, 60);
+    }
+
+    private void refreshSuggest() {
+        if (suggestRow == null) return;
+        boolean on = suggestField() && typingInField() && !layer.equals("pad");
+        suggestRow.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (!on) return;
+        InputConnection ic = getCurrentInputConnection();
+        CharSequence b = ic == null ? null : ic.getTextBeforeCursor(80, 0);
+        CharSequence a = ic == null ? null : ic.getTextAfterCursor(1, 0);
+        java.util.List<String> words = java.util.Collections.emptyList();
+        if (b != null && (a == null || a.length() == 0 || !Suggest.wordChar(a.charAt(0)))) {      // not inside a word
+            String[] t = Suggest.tail(b);
+            words = suggest.get(t[0], t[1]);
+        }
+        for (int i = 0; i < 3; i++) suggestCells[i].setText(i < words.size() ? words.get(i) : "");
+    }
+
+    private void useSuggestion(String word) {
+        InputConnection ic = getCurrentInputConnection();
+        CharSequence b = ic == null || word.isEmpty() ? null : ic.getTextBeforeCursor(80, 0);
+        if (b == null) return;
+        String[] t = Suggest.tail(b);
+        String typed = t[1];
+        if (word.toLowerCase().startsWith(typed.toLowerCase())) {
+            ic.commitText(word.substring(typed.length()) + " ", 1);       // only add the rest, nothing to delete
+        } else {
+            ic.beginBatchEdit();
+            ic.deleteSurroundingText(typed.length(), 0);
+            ic.commitText(word + " ", 1);
+            ic.endBatchEdit();
+        }
+        if (mayLearn()) suggest.learn(t[0], word);
+        if (shift && !caps) { shift = false; render(); }
+        scheduleSuggest();
+    }
+
+    private boolean mayLearn() {
+        return suggest != null && suggestField()
+                && (editor.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0;
+    }
+
+    /** Called just before a space, full stop, Enter... ends the word at the cursor. */
+    private void learnTyped(InputConnection ic) {
+        if (ic == null || !mayLearn()) return;
+        CharSequence b = ic.getTextBeforeCursor(80, 0);
+        if (b == null) return;
+        String[] t = Suggest.tail(b);
+        if (!t[1].isEmpty()) suggest.learn(t[0], t[1]);
+    }
+
+    @Override
+    public void onUpdateSelection(int os, int oe, int ns, int ne, int cs, int ce) {
+        super.onUpdateSelection(os, oe, ns, ne, cs, ce);
+        scheduleSuggest();
+    }
+
+    @Override
+    public void onFinishInputView(boolean finishing) {
+        super.onFinishInputView(finishing);
+        if (suggest != null) suggest.save();
     }
 
     /* ---------- building the keyboard ---------- */
@@ -179,6 +309,8 @@ public class KeyboardService extends InputMethodService {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
         root.setPadding(dp(3), dp(4), dp(3), dp(4));
+
+        root.addView(suggestBar(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 32 : 40)));
 
         LinearLayout tools = new LinearLayout(this);
         tools.setOrientation(LinearLayout.HORIZONTAL);
@@ -574,6 +706,7 @@ public class KeyboardService extends InputMethodService {
 
     private void press(String tok) {
         InputConnection ic = getCurrentInputConnection();
+        scheduleSuggest();
         if (tok.equals("ENTER") && pendingVoice != null) {      // voice text goes into the field only on Enter
             String v = pendingVoice;
             pendingVoice = null;
@@ -626,7 +759,7 @@ public class KeyboardService extends InputMethodService {
                 return;
             }
             case "BACK": sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); return;
-            case "SPACE": if (ic != null) ic.commitText(" ", 1); return;
+            case "SPACE": learnTyped(ic); if (ic != null) ic.commitText(" ", 1); return;
             case "ENTER": enter(ic); return;
             case "CAM": {
                 Intent ci = new Intent(this, SnapActivity.class);
@@ -653,6 +786,7 @@ public class KeyboardService extends InputMethodService {
             default:
                 if (ic == null) return;
                 String ch = tok;
+                if (tok.length() == 1 && !Suggest.wordChar(tok.charAt(0))) learnTyped(ic);
                 if (layer.equals("abc") && (shift || caps)) ch = tok.toUpperCase();
                 ic.commitText(ch, 1);
                 if (shift && !caps) { shift = false; render(); }
@@ -1284,6 +1418,7 @@ public class KeyboardService extends InputMethodService {
     }
 
     private void enter(InputConnection ic) {
+        learnTyped(ic);
         if (editor != null && ic != null) {
             int action = editor.imeOptions & EditorInfo.IME_MASK_ACTION;
             boolean multi = (editor.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
@@ -1301,6 +1436,12 @@ public class KeyboardService extends InputMethodService {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         ClipData d = cm == null ? null : cm.getPrimaryClip();
         if (d == null || d.getItemCount() == 0 || ic == null) return;
+        android.net.Uri u = d.getItemAt(0).getUri();
+        if (u != null && d.getDescription() != null && d.getDescription().hasMimeType("image/*")) {
+            // coerceToText would read the picture file itself and type its raw bytes ("PNG...")
+            insertImage(ic, getCurrentInputEditorInfo(), u);
+            return;
+        }
         CharSequence s = d.getItemAt(0).coerceToText(this);
         if (s != null && s.length() > 0) ic.commitText(s, 1);
     }
@@ -1380,26 +1521,42 @@ public class KeyboardService extends InputMethodService {
         if (ic == null || ei == null || ei.inputType == InputType.TYPE_NULL
                 || (imageTarget != null && !imageTarget.equals(ei.packageName))) return;
         pendingImage = null;
-        boolean ok = false;
-        if (Build.VERSION.SDK_INT >= 25 && ei.contentMimeTypes != null) {
+        insertImage(ic, ei, uri);
+    }
+
+    /** Straight into the box when it takes pictures from a keyboard (WhatsApp...); otherwise handed to the
+     *  same app through Share, which attaches it. Never left on the clipboard: apps that only paste text
+     *  (the Claude app) type out the file's bytes. */
+    private void insertImage(InputConnection ic, EditorInfo ei, android.net.Uri uri) {
+        String type = null;
+        try { type = getContentResolver().getType(uri); } catch (Exception ignored) { }
+        if (type == null || !type.startsWith("image/")) type = "image/png";
+        if (Build.VERSION.SDK_INT >= 25 && ei != null && ei.contentMimeTypes != null) {
             for (String m : ei.contentMimeTypes) {
-                if (m == null || !android.content.ClipDescription.compareMimeTypes("image/png", m)) continue;
+                if (m == null || !android.content.ClipDescription.compareMimeTypes(type, m)) continue;
                 try {
-                    ok = ic.commitContent(new android.view.inputmethod.InputContentInfo(uri,
-                                    new android.content.ClipDescription("drawing", new String[]{"image/png"}), null),
-                            InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);
+                    if (ic.commitContent(new android.view.inputmethod.InputContentInfo(uri,
+                                    new android.content.ClipDescription("drawing", new String[]{type}), null),
+                            InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)) {
+                        toast("Picture inserted");
+                        return;
+                    }
                 } catch (Exception ignored) { }
                 break;
             }
         }
-        if (ok) { toast("Picture inserted"); return; }
-        // The field refuses pictures from a keyboard: leave it on the clipboard, one Paste away.
         try {
-            ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(
-                    android.content.ClipData.newUri(getContentResolver(), "drawing", uri));
-            toast("Picture copied - long-press the box and choose Paste");
+            if (ei == null || ei.packageName == null || ei.packageName.equals(getPackageName())) throw new IllegalStateException();
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType(type);
+            send.setPackage(ei.packageName);
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.setClipData(ClipData.newRawUri("drawing", uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(send);
+            toast("This box takes no picture from a keyboard - sharing it to the app instead");
         } catch (Exception e) {
-            toast("Saved to the gallery - attach it from there");
+            toast("This app can't take the picture - it is in the gallery, attach it from there");
         }
     }
 
