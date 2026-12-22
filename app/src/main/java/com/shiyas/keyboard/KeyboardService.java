@@ -22,9 +22,12 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 import java.util.List;
@@ -47,11 +50,11 @@ import java.net.URL;
 public class KeyboardService extends InputMethodService {
     private static final int BG = 0xFF1B1D22, KEY = 0xFF2B2F38, SPECIAL = 0xFF3A404C,
             ACCENT = 0xFF2F6FED, REC = 0xFFE5342A;
-    private static final String KEY_WIDE = "kbWide";
+    private static final String KEY_WIDE = "kbWide", KEY_ROTATE = "kbRotate";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout keysArea;
-    private TextView micKey, camKey, provKey, moreKey, wideKey;
+    private TextView micKey, camKey, provKey, moreKey, wideKey, rotKey;
     private HorizontalScrollView moreScroll;
     private LinearLayout moreRow;
     private boolean moreMode;
@@ -76,6 +79,7 @@ public class KeyboardService extends InputMethodService {
     private String layer = "abc";
     private boolean shift, caps, land;
     private boolean wideMode;        // manual "Wide" toggle: shorter/wider keys without the screen or app rotating
+    private boolean rotateMode;      // the whole keyboard turned 90 degrees in place; phone and app stay exactly as they are
     private long lastShiftTap;
     private EditorInfo editor;
     private Runnable repeat;
@@ -135,6 +139,7 @@ public class KeyboardService extends InputMethodService {
         super.onCreate();
         instance = this;
         wideMode = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_WIDE, false);
+        rotateMode = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_ROTATE, false);
     }
 
     @Override
@@ -365,6 +370,8 @@ public class KeyboardService extends InputMethodService {
         addOverflow(moreRow, "DRAW", "\uD83C\uDFA8");
         wideKey = overflowKey(moreRow, "WIDE", "\u2194");          // "Wide": shorter, roomier keys, screen stays put
         if (wideMode) setBg(wideKey, ACCENT);
+        rotKey = overflowKey(moreRow, "ROTATE", "\u21BB");         // turns the whole keyboard 90 degrees in place
+        if (rotateMode) setBg(rotKey, ACCENT);
 
         voiceRow = new LinearLayout(this);
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -545,7 +552,40 @@ public class KeyboardService extends InputMethodService {
         root.addView(keysArea, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         render();
-        return root;
+        return rotateMode ? wrapRotated(root) : root;
+    }
+
+    /** Turns the whole keyboard 90 degrees in place: the phone and the app above it do not move or
+     *  resize at all, only this view's own content is rotated inside the same bottom strip of the
+     *  screen the keyboard always occupies. Android maps touches through a rotated view correctly on
+     *  its own, so keys stay tappable; the only real work is making the rotated content land back
+     *  inside the same box instead of a wrong-shaped one. Done in two steps because the right size for
+     *  that box (the keyboard's own natural, unrotated height) is only known once Android has measured
+     *  the normal layout once - there is no safe way to predict it up front for every key layer. */
+    private View wrapRotated(final View content) {
+        final FrameLayout wrap = new FrameLayout(this);
+        wrap.setBackgroundColor(BG);
+        content.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        wrap.addView(content);
+        wrap.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override public void onGlobalLayout() {
+                int screenW = content.getWidth(), naturalH = content.getHeight();
+                if (screenW == 0 || naturalH == 0) return;        // not measured yet - wait for the next pass
+                wrap.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                ViewGroup.LayoutParams wlp = wrap.getLayoutParams();
+                if (wlp == null) wlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, naturalH);
+                else wlp.height = naturalH;
+                wrap.setLayoutParams(wlp);
+                FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(naturalH, screenW);
+                clp.gravity = Gravity.CENTER;
+                content.setLayoutParams(clp);
+                content.setPivotX(naturalH / 2f);
+                content.setPivotY(screenW / 2f);
+                content.setRotation(90f);
+            }
+        });
+        return wrap;
     }
 
     private String[] rowsFor() {
@@ -643,6 +683,14 @@ public class KeyboardService extends InputMethodService {
         wideMode = !wideMode;
         getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putBoolean(KEY_WIDE, wideMode).apply();
         toast(wideMode ? "Wide keys on" : "Wide keys off");
+        setInputView(build());
+    }
+
+    /** Experimental: the whole keyboard turned 90 degrees, same screen position - see wrapRotated(). */
+    private void toggleRotate() {
+        rotateMode = !rotateMode;
+        getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putBoolean(KEY_ROTATE, rotateMode).apply();
+        toast(rotateMode ? "Keyboard rotated" : "Keyboard back to normal");
         setInputView(build());
     }
 
@@ -765,6 +813,7 @@ public class KeyboardService extends InputMethodService {
         switch (tok) {
             case "MORE": toggleMore(); return;
             case "WIDE": toggleWide(); return;
+            case "ROTATE": toggleRotate(); return;
             case "VHIST": toggleVhist(); return;
             case "DIR": toggleDir(); return;
             case "APPS": toggleApps(); return;
