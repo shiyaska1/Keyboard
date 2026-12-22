@@ -575,9 +575,14 @@ public class KeyboardService extends InputMethodService {
                 int screenW = content.getWidth(), naturalH = content.getHeight();
                 if (screenW == 0 || naturalH == 0) return;        // not measured yet - wait for the next pass
                 wrap.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                // The turned+stretched content ends up screenW tall on screen (naturalH wide before
+                // the turn, scaled by screenW/naturalH, then rotated) - NOT naturalH tall. Reserving
+                // only naturalH here was the bug: the extra height painted outside the IME's own
+                // window, bleeding up over the app above and under the system's own floating bits
+                // (selection toolbar, suggestion strip), which still thought that space was free.
                 ViewGroup.LayoutParams wlp = wrap.getLayoutParams();
-                if (wlp == null) wlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, naturalH);
-                else wlp.height = naturalH;
+                if (wlp == null) wlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, screenW);
+                else wlp.height = screenW;
                 wrap.setLayoutParams(wlp);
                 // Content keeps its own true, already-measured size (naturalH x screenW) for layout
                 // purposes - only its on-screen PAINTING is stretched and turned, via pivot-centred
