@@ -194,6 +194,47 @@ public class KeyboardService extends InputMethodService {
     private final TextView[] suggestCells = new TextView[3];
     private final Runnable suggestNow = this::refreshSuggest;
 
+    /* ---------- preview of what is already typed (so Rotate's own window, which covers
+     * the app's text box, still lets you see your own text) ---------- */
+
+    private TextView previewText;
+
+    private View previewBar() {
+        previewText = new TextView(this);
+        previewText.setTextColor(Color.WHITE);
+        previewText.setTextSize(land ? 13 : 15);
+        previewText.setSingleLine(true);
+        previewText.setEllipsize(android.text.TextUtils.TruncateAt.START);  // keep the end, near the cursor, visible
+        previewText.setGravity(Gravity.CENTER_VERTICAL);
+        int pad = dp(8);
+        previewText.setPadding(pad, 0, pad, 0);
+        setBg(previewText, KEY);
+        return previewText;
+    }
+
+    private boolean passwordField() {
+        if (editor == null) return false;
+        switch (editor.inputType & InputType.TYPE_MASK_VARIATION) {
+            case InputType.TYPE_TEXT_VARIATION_PASSWORD:
+            case InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:
+            case InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD:
+                return true;
+            default:
+                return (editor.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER
+                        && (editor.inputType & InputType.TYPE_NUMBER_VARIATION_PASSWORD) != 0;
+        }
+    }
+
+    private void refreshPreview() {
+        if (previewText == null) return;
+        boolean on = typingInField() && !passwordField();
+        previewText.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (!on) return;
+        InputConnection ic = getCurrentInputConnection();
+        CharSequence b = textBefore(ic);
+        previewText.setText(b == null || b.length() == 0 ? " " : b.toString());
+    }
+
     private View suggestBar() {
         if (suggest == null) suggest = new Suggest(this);
         suggest.load();
@@ -260,6 +301,7 @@ public class KeyboardService extends InputMethodService {
     }
 
     private void refreshSuggest() {
+        refreshPreview();
         if (suggestRow == null) return;
         boolean on = suggestField() && typingInField() && !layer.equals("pad");
         suggestRow.setVisibility(on ? View.VISIBLE : View.GONE);
@@ -334,6 +376,7 @@ public class KeyboardService extends InputMethodService {
         root.setBackgroundColor(BG);
         root.setPadding(dp(3), dp(4), dp(3), dp(4));
 
+        root.addView(previewBar(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 28 : 34)));
         root.addView(suggestBar(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 32 : 40)));
 
         LinearLayout tools = new LinearLayout(this);
