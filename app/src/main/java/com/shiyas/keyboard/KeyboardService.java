@@ -47,10 +47,11 @@ import java.net.URL;
 public class KeyboardService extends InputMethodService {
     private static final int BG = 0xFF1B1D22, KEY = 0xFF2B2F38, SPECIAL = 0xFF3A404C,
             ACCENT = 0xFF2F6FED, REC = 0xFFE5342A;
+    private static final String KEY_WIDE = "kbWide";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout keysArea;
-    private TextView micKey, camKey, provKey, moreKey;
+    private TextView micKey, camKey, provKey, moreKey, wideKey;
     private HorizontalScrollView moreScroll;
     private LinearLayout moreRow;
     private boolean moreMode;
@@ -74,6 +75,7 @@ public class KeyboardService extends InputMethodService {
     private MediaPlayer vPlayer;
     private String layer = "abc";
     private boolean shift, caps, land;
+    private boolean wideMode;        // manual "Wide" toggle: shorter/wider keys without the screen or app rotating
     private long lastShiftTap;
     private EditorInfo editor;
     private Runnable repeat;
@@ -129,7 +131,11 @@ public class KeyboardService extends InputMethodService {
     /* ---------- lifecycle ---------- */
 
     @Override
-    public void onCreate() { super.onCreate(); instance = this; }
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+        wideMode = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_WIDE, false);
+    }
 
     @Override
     public View onCreateInputView() { return build(); }
@@ -315,7 +321,9 @@ public class KeyboardService extends InputMethodService {
     /* ---------- building the keyboard ---------- */
 
     private View build() {
-        land = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        // "Wide" is a manual stand-in for real landscape: the phone and the app stay portrait,
+        // but the keys get the same shorter rows/bigger-feeling layout as true landscape would give.
+        land = wideMode || getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
@@ -355,6 +363,8 @@ public class KeyboardService extends InputMethodService {
         if (vrecording) setBg(camKey, REC);
         addOverflow(moreRow, "OCR", "\uD83D\uDDBC");
         addOverflow(moreRow, "DRAW", "\uD83C\uDFA8");
+        wideKey = overflowKey(moreRow, "WIDE", "\u2194");          // "Wide": shorter, roomier keys, screen stays put
+        if (wideMode) setBg(wideKey, ACCENT);
 
         voiceRow = new LinearLayout(this);
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -626,6 +636,16 @@ public class KeyboardService extends InputMethodService {
         if (moreKey != null) moreKey.setText(moreMode ? "\u25B2" : "\u25CF\u25CF\u25CF");
     }
 
+    /** Manual "Wide" layout: screen and app stay exactly as they are, only the keyboard's own
+     *  rows get shorter and roomier - the same look it already gets automatically when the phone
+     *  is physically turned sideways, just triggered by this button instead. */
+    private void toggleWide() {
+        wideMode = !wideMode;
+        getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putBoolean(KEY_WIDE, wideMode).apply();
+        toast(wideMode ? "Wide keys on" : "Wide keys off");
+        setInputView(build());
+    }
+
     private void unhighlightKey(View v) {
         v.animate().cancel();
         v.animate().scaleX(1f).scaleY(1f).setDuration(90).start();
@@ -744,6 +764,7 @@ public class KeyboardService extends InputMethodService {
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
             case "MORE": toggleMore(); return;
+            case "WIDE": toggleWide(); return;
             case "VHIST": toggleVhist(); return;
             case "DIR": toggleDir(); return;
             case "APPS": toggleApps(); return;
