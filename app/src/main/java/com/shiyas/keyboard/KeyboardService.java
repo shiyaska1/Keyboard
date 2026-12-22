@@ -558,12 +558,18 @@ public class KeyboardService extends InputMethodService {
     /** Turns the whole keyboard 90 degrees in place: the phone and the app above it do not move or
      *  resize at all, only this view's own content is rotated inside the same bottom strip of the
      *  screen the keyboard always occupies.
-     *  The earlier attempt at this left a blank strip down one side instead of filling the phone's
-     *  full width: it stretched the content's LAYOUT box to the target size without stretching what
-     *  is actually inside it (fixed-height rows, which don't grow just because their container got
-     *  taller), so most of that extra box stayed empty. The fix is to stretch the already-correct,
-     *  already-working normal layout itself with setScaleY - a uniform zoom, not a resize - so every
-     *  row and key grows together with no gap, then rotate the now-taller result into place. */
+     *  Two earlier attempts both broke because they forced content's own LAYOUT width down to a
+     *  square box before rotating it. That shrank the real measured width every row - including the
+     *  scrollable "more tools" row (Paste/Copy/Clear/camera/gallery/...) - was laid out at, so that
+     *  row reflowed/overlapped instead of just turning sideways, and the reserved window height no
+     *  longer matched what actually got painted, letting the result bleed up over the app above it.
+     *  The fix: never touch content's own width or height at all - let it measure and lay out exactly
+     *  as it does normally, at the phone's full width. Only the PAINTING is transformed: shrink it
+     *  horizontally and stretch it vertically by the inverse amounts (so every row, including the
+     *  scrollable one, still measures and renders at its true, working width), then rotate 90 degrees
+     *  about its own true centre. That maps content's own (full-width, normal-height) box exactly
+     *  onto itself turned sideways - filling the phone's full width with no gap and no overflow,
+     *  because the reserved window height is content's own untouched natural height. */
     private View wrapRotated(final View content) {
         final FrameLayout wrap = new FrameLayout(this);
         wrap.setBackgroundColor(BG);
@@ -575,26 +581,19 @@ public class KeyboardService extends InputMethodService {
                 int screenW = content.getWidth(), naturalH = content.getHeight();
                 if (screenW == 0 || naturalH == 0) return;        // not measured yet - wait for the next pass
                 wrap.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-                // The turned+stretched content ends up screenW tall on screen (naturalH wide before
-                // the turn, scaled by screenW/naturalH, then rotated) - NOT naturalH tall. Reserving
-                // only naturalH here was the bug: the extra height painted outside the IME's own
-                // window, bleeding up over the app above and under the system's own floating bits
-                // (selection toolbar, suggestion strip), which still thought that space was free.
+                // The rotated result is exactly content's own natural box turned sideways, so the
+                // window only ever needs to be as tall as that natural box already was.
                 ViewGroup.LayoutParams wlp = wrap.getLayoutParams();
-                if (wlp == null) wlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, screenW);
-                else wlp.height = screenW;
+                if (wlp == null) wlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, naturalH);
+                else wlp.height = naturalH;
                 wrap.setLayoutParams(wlp);
-                // Content keeps its own true, already-measured size (naturalH x screenW) for layout
-                // purposes - only its on-screen PAINTING is stretched and turned, via pivot-centred
-                // transforms, so what is tall on screen before the turn (screenW) becomes the full
-                // width after it, and nothing is left blank.
-                FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(naturalH, naturalH);
-                clp.gravity = Gravity.CENTER;
-                content.setLayoutParams(clp);
-                content.setPivotX(naturalH / 2f);
+                // content's own LayoutParams/measured size is left exactly as it already is (full
+                // width, natural height) - nothing here ever shrinks what any row measures against.
+                content.setPivotX(screenW / 2f);
                 content.setPivotY(naturalH / 2f);
-                content.setScaleY(screenW / (float) naturalH);   // stretches every row/key, not just the box
-                content.setRotation(90f);
+                content.setScaleX(naturalH / (float) screenW);   // shrinks the painted width down to naturalH...
+                content.setScaleY(screenW / (float) naturalH);   // ...and stretches the painted height up to screenW
+                content.setRotation(90f);                         // so the 90-degree turn swaps them back to (screenW, naturalH)
             }
         });
         return wrap;
