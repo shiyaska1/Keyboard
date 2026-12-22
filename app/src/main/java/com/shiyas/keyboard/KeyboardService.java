@@ -557,11 +557,13 @@ public class KeyboardService extends InputMethodService {
 
     /** Turns the whole keyboard 90 degrees in place: the phone and the app above it do not move or
      *  resize at all, only this view's own content is rotated inside the same bottom strip of the
-     *  screen the keyboard always occupies. Android maps touches through a rotated view correctly on
-     *  its own, so keys stay tappable; the only real work is making the rotated content land back
-     *  inside the same box instead of a wrong-shaped one. Done in two steps because the right size for
-     *  that box (the keyboard's own natural, unrotated height) is only known once Android has measured
-     *  the normal layout once - there is no safe way to predict it up front for every key layer. */
+     *  screen the keyboard always occupies.
+     *  The earlier attempt at this left a blank strip down one side instead of filling the phone's
+     *  full width: it stretched the content's LAYOUT box to the target size without stretching what
+     *  is actually inside it (fixed-height rows, which don't grow just because their container got
+     *  taller), so most of that extra box stayed empty. The fix is to stretch the already-correct,
+     *  already-working normal layout itself with setScaleY - a uniform zoom, not a resize - so every
+     *  row and key grows together with no gap, then rotate the now-taller result into place. */
     private View wrapRotated(final View content) {
         final FrameLayout wrap = new FrameLayout(this);
         wrap.setBackgroundColor(BG);
@@ -577,11 +579,16 @@ public class KeyboardService extends InputMethodService {
                 if (wlp == null) wlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, naturalH);
                 else wlp.height = naturalH;
                 wrap.setLayoutParams(wlp);
-                FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(naturalH, screenW);
+                // Content keeps its own true, already-measured size (naturalH x screenW) for layout
+                // purposes - only its on-screen PAINTING is stretched and turned, via pivot-centred
+                // transforms, so what is tall on screen before the turn (screenW) becomes the full
+                // width after it, and nothing is left blank.
+                FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(naturalH, naturalH);
                 clp.gravity = Gravity.CENTER;
                 content.setLayoutParams(clp);
                 content.setPivotX(naturalH / 2f);
-                content.setPivotY(screenW / 2f);
+                content.setPivotY(naturalH / 2f);
+                content.setScaleY(screenW / (float) naturalH);   // stretches every row/key, not just the box
                 content.setRotation(90f);
             }
         });
@@ -605,7 +612,7 @@ public class KeyboardService extends InputMethodService {
 
     private void render() {
         keysArea.removeAllViews();
-        int h = layer.equals("pad") ? dp(land ? 44 : 60) : dp(land ? 38 : 48);
+        int h = layer.equals("pad") ? dp(land ? 50 : 68) : dp(land ? 44 : 56);
         for (String row : rowsFor()) {
             LinearLayout r = new LinearLayout(this);
             r.setOrientation(LinearLayout.HORIZONTAL);
@@ -707,7 +714,7 @@ public class KeyboardService extends InputMethodService {
         t.setText(label);
         t.setGravity(Gravity.CENTER);
         t.setTextColor(Color.WHITE);
-        t.setTextSize(tool ? 14 : (layer.equals("pad") ? 26 : (land ? 17 : 20)));
+        t.setTextSize(tool ? 15 : (layer.equals("pad") ? 30 : (land ? 20 : 24)));   // letters always big, not just on request
         boolean special = tool || token.length() > 1;
         int color = special ? SPECIAL : KEY;
         if (token.equals("ENTER") || (token.equals("SHIFT") && (shift || caps))) color = ACCENT;
