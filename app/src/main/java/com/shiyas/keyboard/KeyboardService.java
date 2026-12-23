@@ -884,7 +884,7 @@ public class KeyboardService extends InputMethodService {
                 else if (dirMode) dirKey("BACK");
                 else if (vhistMode) vhistKey("BACK");
                 else if (tallyMode) tallyKey("BACK");
-                else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                else { backspace(getCurrentInputConnection()); scheduleSuggest(); }
                 ui.postDelayed(this, 55);
             }
         };
@@ -955,7 +955,7 @@ public class KeyboardService extends InputMethodService {
             }
             case "BACK":
                 if (typedHere.length() > 0) typedHere.setLength(typedHere.length() - 1);
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                backspace(ic);
                 scheduleSuggest();     // the app's own onUpdateSelection callback is not reliable enough to depend on
                 return;
             case "SPACE": learnTyped(ic); typedHere.append(' '); if (ic != null) ic.commitText(" ", 1); scheduleSuggest(); return;
@@ -1632,6 +1632,20 @@ public class KeyboardService extends InputMethodService {
             }
         }
         sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
+    }
+
+    /** sendDownUpKeyEvents(KEYCODE_DEL) alone only works in apps that bother to turn a raw key
+     *  event back into a delete - several modern text boxes (Compose, WebView, custom editors)
+     *  don't, and the backspace key silently does nothing in them. Deleting through the
+     *  InputConnection directly is the documented, always-supported way to do this. */
+    private void backspace(InputConnection ic) {
+        if (ic == null) { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); return; }
+        CharSequence sel = ic.getSelectedText(0);
+        if (sel != null && sel.length() > 0) { ic.commitText("", 1); return; }
+        CharSequence before = ic.getTextBeforeCursor(2, 0);
+        int n = (before != null && before.length() == 2
+                && Character.isSurrogatePair(before.charAt(0), before.charAt(1))) ? 2 : 1;
+        ic.deleteSurroundingText(n, 0);
     }
 
     private void paste(InputConnection ic) {
