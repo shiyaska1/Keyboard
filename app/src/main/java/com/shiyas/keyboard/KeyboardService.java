@@ -205,7 +205,7 @@ public class KeyboardService extends InputMethodService {
     private TextView previewText;
     private HorizontalScrollView previewScroll;
     private LinearLayout previewRow;
-    private TextView previewClearKey, previewCopyKey;
+    private TextView previewClearKey, previewCopyKey, previewEndKey;
 
     private View previewBar() {
         previewRow = new LinearLayout(this);
@@ -229,6 +229,23 @@ public class KeyboardService extends InputMethodService {
         previewText.setGravity(Gravity.CENTER_VERTICAL);
         int pad = dp(8);
         previewText.setPadding(pad, 0, pad, 0);
+        // Tap a letter in the preview to put the REAL cursor there, so a misspelled word can be
+        // fixed without deleting everything typed after it - backspace alone could only ever
+        // reach the very end of the field.
+        previewText.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() != MotionEvent.ACTION_UP) return true;
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) return true;
+            int tapOffset = previewText.getOffsetForPosition(e.getX(), e.getY());
+            CharSequence shown = previewText.getText();
+            CharSequence fullBefore = ic.getTextBeforeCursor(100000, 0);
+            int fullLen = fullBefore == null ? 0 : fullBefore.length();
+            int shownLen = shown == null ? 0 : shown.length();
+            int abs = Math.max(0, Math.min(fullLen, (fullLen - shownLen) + tapOffset));
+            ic.setSelection(abs, abs);
+            scheduleSuggest();
+            return true;
+        });
         previewScroll.addView(previewText, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setBg(previewScroll, KEY);
@@ -237,6 +254,18 @@ public class KeyboardService extends InputMethodService {
         previewCopyKey = previewIcon("\u2398");        // small copy glyph: copies the whole field, same as the COPY tool key
         previewCopyKey.setOnClickListener(v -> copyAll(getCurrentInputConnection()));
         previewRow.addView(previewCopyKey, new LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        previewEndKey = previewIcon("\u21E5");         // small "to end" arrow: jumps the cursor past all typed text
+        previewEndKey.setOnClickListener(v -> {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) return;
+            CharSequence b = ic.getTextBeforeCursor(100000, 0);
+            CharSequence a = ic.getTextAfterCursor(100000, 0);
+            int end = (b == null ? 0 : b.length()) + (a == null ? 0 : a.length());
+            ic.setSelection(end, end);
+            scheduleSuggest();
+        });
+        previewRow.addView(previewEndKey, new LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.MATCH_PARENT));
 
         return previewRow;
     }
