@@ -50,11 +50,12 @@ import java.net.URL;
 public class KeyboardService extends InputMethodService {
     private static final int BG = 0xFF1B1D22, KEY = 0xFF2B2F38, SPECIAL = 0xFF3A404C,
             ACCENT = 0xFF2F6FED, REC = 0xFFE5342A;
-    private static final String KEY_WIDE = "kbWide", KEY_ROTATE = "kbRotate";
+    private static final String KEY_WIDE = "kbWide", KEY_ROTATE = "kbRotate",
+            KEY_SUGG_HIDDEN = "kbSuggHidden", KEY_PREVIEW_HIDDEN = "kbPreviewHidden";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout keysArea;
-    private TextView micKey, camKey, provKey, moreKey, wideKey, rotKey;
+    private TextView micKey, camKey, provKey, moreKey, wideKey, rotKey, suggKey, previewKey;
     private HorizontalScrollView moreScroll;
     private LinearLayout moreRow;
     private boolean moreMode;
@@ -80,6 +81,8 @@ public class KeyboardService extends InputMethodService {
     private boolean shift, caps, land;
     private boolean wideMode;        // manual "Wide" toggle: shorter/wider keys without the screen or app rotating
     private boolean rotateMode;      // the whole keyboard turned 90 degrees in place; phone and app stay exactly as they are
+    private boolean suggHidden;      // manual "hide suggestions" toggle, to get the row's space back
+    private boolean previewHidden;   // manual "hide typed-text preview" toggle, to get that row's space back
     private long lastShiftTap;
     private EditorInfo editor;
     private Runnable repeat;
@@ -140,6 +143,8 @@ public class KeyboardService extends InputMethodService {
         instance = this;
         wideMode = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_WIDE, false);
         rotateMode = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_ROTATE, false);
+        suggHidden = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_SUGG_HIDDEN, false);
+        previewHidden = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_PREVIEW_HIDDEN, false);
     }
 
     @Override
@@ -198,18 +203,52 @@ public class KeyboardService extends InputMethodService {
      * the app's text box, still lets you see your own text) ---------- */
 
     private TextView previewText;
+    private HorizontalScrollView previewScroll;
+    private LinearLayout previewRow;
+    private TextView previewClearKey, previewCopyKey;
 
     private View previewBar() {
+        previewRow = new LinearLayout(this);
+        previewRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        previewClearKey = previewIcon("\u2715");       // small X: clears the whole field, same as the CLEAR tool key
+        previewClearKey.setOnClickListener(v -> {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.deleteSurroundingText(100000, 100000);
+            typedHere.setLength(0);
+            scheduleSuggest();
+        });
+        previewRow.addView(previewClearKey, new LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        previewScroll = new HorizontalScrollView(this);
+        previewScroll.setHorizontalScrollBarEnabled(false);
         previewText = new TextView(this);
         previewText.setTextColor(Color.WHITE);
         previewText.setTextSize(land ? 13 : 15);
-        previewText.setSingleLine(true);
-        previewText.setEllipsize(android.text.TextUtils.TruncateAt.START);  // keep the end, near the cursor, visible
+        previewText.setSingleLine(true);               // no ellipsis - the row itself scrolls left/right to review it
         previewText.setGravity(Gravity.CENTER_VERTICAL);
         int pad = dp(8);
         previewText.setPadding(pad, 0, pad, 0);
-        setBg(previewText, KEY);
-        return previewText;
+        previewScroll.addView(previewText, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setBg(previewScroll, KEY);
+        previewRow.addView(previewScroll, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+
+        previewCopyKey = previewIcon("\u2398");        // small copy glyph: copies the whole field, same as the COPY tool key
+        previewCopyKey.setOnClickListener(v -> copyAll(getCurrentInputConnection()));
+        previewRow.addView(previewCopyKey, new LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        return previewRow;
+    }
+
+    private TextView previewIcon(String glyph) {
+        TextView t = new TextView(this);
+        t.setText(glyph);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(14);
+        t.setGravity(Gravity.CENTER);
+        setBg(t, KEY);
+        return t;
     }
 
     private boolean passwordField() {
@@ -226,13 +265,28 @@ public class KeyboardService extends InputMethodService {
     }
 
     private void refreshPreview() {
-        if (previewText == null) return;
-        boolean on = typingInField() && !passwordField();
-        previewText.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (previewRow == null) return;
+        boolean on = typingInField() && !passwordField() && !previewHidden;
+        previewRow.setVisibility(on ? View.VISIBLE : View.GONE);
         if (!on) return;
         InputConnection ic = getCurrentInputConnection();
         CharSequence b = textBefore(ic);
         previewText.setText(b == null || b.length() == 0 ? " " : b.toString());
+        previewScroll.post(() -> previewScroll.fullScroll(View.FOCUS_RIGHT));   // land on the cursor end by default
+    }
+
+    private void togglePreview() {
+        previewHidden = !previewHidden;
+        getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putBoolean(KEY_PREVIEW_HIDDEN, previewHidden).apply();
+        toast(previewHidden ? "Text preview hidden" : "Text preview shown");
+        setInputView(build());
+    }
+
+    private void toggleSugg() {
+        suggHidden = !suggHidden;
+        getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putBoolean(KEY_SUGG_HIDDEN, suggHidden).apply();
+        toast(suggHidden ? "Suggestions hidden" : "Suggestions shown");
+        setInputView(build());
     }
 
     private View suggestBar() {
@@ -303,7 +357,7 @@ public class KeyboardService extends InputMethodService {
     private void refreshSuggest() {
         refreshPreview();
         if (suggestRow == null) return;
-        boolean on = suggestField() && typingInField() && !layer.equals("pad");
+        boolean on = suggestField() && typingInField() && !layer.equals("pad") && !suggHidden;
         suggestRow.setVisibility(on ? View.VISIBLE : View.GONE);
         if (!on) return;
         InputConnection ic = getCurrentInputConnection();
@@ -415,6 +469,10 @@ public class KeyboardService extends InputMethodService {
         if (wideMode) setBg(wideKey, ACCENT);
         rotKey = overflowKey(moreRow, "ROTATE", "\u21BB");         // turns the whole keyboard 90 degrees in place
         if (rotateMode) setBg(rotKey, ACCENT);
+        suggKey = overflowKey(moreRow, "SUGG", "\uD83D\uDCAC");    // hides the word-suggestions row to free up space
+        if (suggHidden) setBg(suggKey, ACCENT);
+        previewKey = overflowKey(moreRow, "PREVTOG", "\uD83D\uDC41");  // hides the typed-text preview row to free up space
+        if (previewHidden) setBg(previewKey, ACCENT);
 
         voiceRow = new LinearLayout(this);
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -868,6 +926,8 @@ public class KeyboardService extends InputMethodService {
             case "MORE": toggleMore(); return;
             case "WIDE": toggleWide(); return;
             case "ROTATE": toggleRotate(); return;
+            case "SUGG": toggleSugg(); return;
+            case "PREVTOG": togglePreview(); return;
             case "VHIST": toggleVhist(); return;
             case "DIR": toggleDir(); return;
             case "APPS": toggleApps(); return;
@@ -896,8 +956,9 @@ public class KeyboardService extends InputMethodService {
             case "BACK":
                 if (typedHere.length() > 0) typedHere.setLength(typedHere.length() - 1);
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                scheduleSuggest();     // the app's own onUpdateSelection callback is not reliable enough to depend on
                 return;
-            case "SPACE": learnTyped(ic); typedHere.append(' '); if (ic != null) ic.commitText(" ", 1); return;
+            case "SPACE": learnTyped(ic); typedHere.append(' '); if (ic != null) ic.commitText(" ", 1); scheduleSuggest(); return;
             case "ENTER": enter(ic); return;
             case "CAM": {
                 Intent ci = new Intent(this, SnapActivity.class);
@@ -915,9 +976,9 @@ public class KeyboardService extends InputMethodService {
             case "NUM": layer = "num"; render(); return;
             case "SYM": layer = "sym"; render(); return;
             case "ABC": layer = "abc"; render(); return;
-            case "PASTE": paste(ic); return;
+            case "PASTE": paste(ic); scheduleSuggest(); return;
             case "COPY": copyAll(ic); return;
-            case "CLEAR": if (ic != null) ic.deleteSurroundingText(100000, 100000); return;
+            case "CLEAR": if (ic != null) ic.deleteSurroundingText(100000, 100000); typedHere.setLength(0); scheduleSuggest(); return;
             case "MIC": toggleMic(); return;
             case "PROV": cycleProvider(); return;
             case "GLOBE": switchKeyboard(); return;
@@ -928,6 +989,7 @@ public class KeyboardService extends InputMethodService {
                 if (layer.equals("abc") && (shift || caps)) ch = tok.toUpperCase();
                 typedHere.append(ch);
                 ic.commitText(ch, 1);
+                scheduleSuggest();
                 if (shift && !caps) { shift = false; render(); }
         }
     }
