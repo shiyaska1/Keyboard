@@ -54,7 +54,9 @@ public class DrawActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.addView(barBtn("Photo", v -> pickPhoto()));
-        bar.addView(barBtn("Clear", v -> canvas.clear()));
+        TextView clearBtn = barBtn("Clear", v -> canvas.clearOrUndo());
+        canvas.clearBtn = clearBtn;
+        bar.addView(clearBtn);
         bar.addView(barBtn("Cancel", v -> finish()));
         bar.addView(barBtn("Insert", v -> save()));
         bar.addView(barBtn("Upload", v -> upload()));
@@ -276,10 +278,30 @@ public class DrawActivity extends Activity {
 
         void setColor(int c) { color = c; }
 
-        void clear() {
-            paths.clear();
-            colors.clear();
+        TextView clearBtn;
+        private final java.util.List<Path> clearedPaths = new java.util.ArrayList<>();
+        private final java.util.List<Integer> clearedColors = new java.util.ArrayList<>();
+
+        /** Clear wipes the marks; the button then reads Undo and brings them back. */
+        void clearOrUndo() {
+            if (!clearedPaths.isEmpty()) {
+                paths.addAll(clearedPaths);
+                colors.addAll(clearedColors);
+                forgetCleared();
+            } else if (!paths.isEmpty()) {
+                clearedPaths.addAll(paths);
+                clearedColors.addAll(colors);
+                paths.clear();
+                colors.clear();
+                clearBtn.setText("Undo");
+            }
             repaint();
+        }
+
+        private void forgetCleared() {
+            clearedPaths.clear();
+            clearedColors.clear();
+            clearBtn.setText("Clear");
         }
 
         /** Put a photo under the drawing; marks default to red so they show up on it. */
@@ -331,6 +353,7 @@ public class DrawActivity extends Activity {
             float x = e.getX(), y = e.getY();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    forgetCleared();
                     current = new Path();
                     current.moveTo(x, y);
                     current.lineTo(x + 0.1f, y);   // so a single touch leaves a dot
