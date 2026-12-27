@@ -57,7 +57,7 @@ public class KeyboardService extends InputMethodService {
     private static final int BG = 0xFF1B1D22, KEY = 0xFF2B2F38, SPECIAL = 0xFF3A404C,
             ACCENT = 0xFF2F6FED, REC = 0xFFE5342A;
     private static final String KEY_WIDE = "kbWide", KEY_ROTATE = "kbRotate",
-            KEY_SUGG_HIDDEN = "kbSuggHidden", KEY_PREVIEW_HIDDEN = "kbPreviewHidden";
+            KEY_SUGG_HIDDEN = "kbSuggOff", KEY_PREVIEW_HIDDEN = "kbPreviewOff";   // new names, so both start on again
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout keysArea;
@@ -174,6 +174,7 @@ public class KeyboardService extends InputMethodService {
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
         editor = info;
+        if (!restarting) forgetCleared();           // never put one box's text into another
         if (pendingImage != null || pendingText != null) schedulePendingImage(300);
         if (!restarting) {
             flushLine();
@@ -225,17 +226,47 @@ public class KeyboardService extends InputMethodService {
     private LinearLayout previewRow;
     private TextView previewClearKey, previewCopyKey, previewEndKey;
 
+    private TextView clearKey;
+    private String[] cleared;                        // text before and after the cursor, kept for Undo
+
+    /** Clear empties the box; the key then reads Undo and puts the text back. */
+    private void clearOrUndo(InputConnection ic) {
+        if (ic == null) return;
+        if (cleared != null) {
+            ic.beginBatchEdit();
+            ic.commitText(cleared[0] + cleared[1], 1);
+            if (!cleared[1].isEmpty()) {
+                CharSequence b = ic.getTextBeforeCursor(100000, 0);
+                if (b != null && b.length() >= cleared[1].length())
+                    ic.setSelection(b.length() - cleared[1].length(), b.length() - cleared[1].length());
+            }
+            ic.endBatchEdit();
+            forgetCleared();
+        } else {
+            CharSequence b = ic.getTextBeforeCursor(100000, 0), a = ic.getTextAfterCursor(100000, 0);
+            String before = b == null ? typedHere.toString() : b.toString(), after = a == null ? "" : a.toString();
+            ic.deleteSurroundingText(100000, 100000);
+            typedHere.setLength(0);
+            if (!before.isEmpty() || !after.isEmpty()) {
+                cleared = new String[]{before, after};
+                if (clearKey != null) clearKey.setText("Undo");
+            }
+        }
+        scheduleSuggest();
+    }
+
+    private void forgetCleared() {
+        if (cleared == null) return;
+        cleared = null;
+        if (clearKey != null) clearKey.setText("Clear");
+    }
+
     private View previewBar() {
         previewRow = new LinearLayout(this);
         previewRow.setOrientation(LinearLayout.HORIZONTAL);
 
         previewClearKey = previewIcon("\u2715");       // small X: clears the whole field, same as the CLEAR tool key
-        previewClearKey.setOnClickListener(v -> {
-            InputConnection ic = getCurrentInputConnection();
-            if (ic != null) ic.deleteSurroundingText(100000, 100000);
-            typedHere.setLength(0);
-            scheduleSuggest();
-        });
+        previewClearKey.setOnClickListener(v -> clearOrUndo(getCurrentInputConnection()));
         previewRow.addView(previewClearKey, new LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.MATCH_PARENT));
 
         previewScroll = new HorizontalScrollView(this);
@@ -644,7 +675,8 @@ public class KeyboardService extends InputMethodService {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 36 : 40)));
         tools.addView(makeKey("PASTE", "Paste", 1f, true));
         tools.addView(makeKey("COPY", "Copy", 1f, true));
-        tools.addView(makeKey("CLEAR", "Clear", 1f, true));
+        clearKey = makeKey("CLEAR", cleared == null ? "Clear" : "Undo", 1f, true);
+        tools.addView(clearKey);
         micKey = makeKey("MIC", "🎤", 1f, true);
         if (recording) setBg(micKey, REC);
         tools.addView(micKey);
@@ -675,9 +707,9 @@ public class KeyboardService extends InputMethodService {
         rotKey = overflowKey(moreRow, "ROTATE", "\u21BB");         // turns the whole keyboard 90 degrees in place
         if (rotateMode) setBg(rotKey, ACCENT);
         suggKey = overflowKey(moreRow, "SUGG", "\uD83D\uDCAC");    // hides the word-suggestions row to free up space
-        if (suggHidden) setBg(suggKey, ACCENT);
+        if (!suggHidden) setBg(suggKey, ACCENT);              // blue = on
         previewKey = overflowKey(moreRow, "PREVTOG", "\uD83D\uDC41");  // hides the typed-text preview row to free up space
-        if (previewHidden) setBg(previewKey, ACCENT);
+        if (!previewHidden) setBg(previewKey, ACCENT);
 
         voiceRow = new LinearLayout(this);
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1104,6 +1136,9 @@ public class KeyboardService extends InputMethodService {
     private void press(String tok) {
         InputConnection ic = getCurrentInputConnection();
         scheduleSuggest();
+        // Typing something new ends the chance to undo a Clear.
+        if (tok.length() == 1 || tok.equals("SPACE") || tok.equals("ENTER") || tok.equals("BACK") || tok.equals("PASTE"))
+            forgetCleared();
         if (tok.equals("ENTER") && pendingVoice != null) {      // voice text goes into the field only on Enter
             String v = pendingVoice;
             pendingVoice = null;
@@ -1186,7 +1221,7 @@ public class KeyboardService extends InputMethodService {
             case "ABC": layer = "abc"; render(); return;
             case "PASTE": paste(ic); scheduleSuggest(); return;
             case "COPY": copyAll(ic); return;
-            case "CLEAR": if (ic != null) ic.deleteSurroundingText(100000, 100000); typedHere.setLength(0); scheduleSuggest(); return;
+            case "CLEAR": clearOrUndo(ic); return;
             case "MIC": toggleMic(); return;
             case "PROV": cycleProvider(); return;
             case "GLOBE": switchKeyboard(); return;
