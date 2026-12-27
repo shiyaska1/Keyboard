@@ -22,9 +22,12 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.view.inputmethod.InlineSuggestion;
 import android.view.inputmethod.InlineSuggestionsRequest;
@@ -53,10 +56,12 @@ import java.net.URL;
 public class KeyboardService extends InputMethodService {
     private static final int BG = 0xFF1B1D22, KEY = 0xFF2B2F38, SPECIAL = 0xFF3A404C,
             ACCENT = 0xFF2F6FED, REC = 0xFFE5342A;
+    private static final String KEY_WIDE = "kbWide", KEY_ROTATE = "kbRotate",
+            KEY_SUGG_HIDDEN = "kbSuggHidden", KEY_PREVIEW_HIDDEN = "kbPreviewHidden";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout keysArea;
-    private TextView micKey, camKey, provKey, moreKey;
+    private TextView micKey, camKey, provKey, moreKey, wideKey, rotKey, suggKey, previewKey;
     private HorizontalScrollView moreScroll;
     private LinearLayout moreRow;
     private boolean moreMode;
@@ -80,6 +85,10 @@ public class KeyboardService extends InputMethodService {
     private MediaPlayer vPlayer;
     private String layer = "abc";
     private boolean shift, caps, land;
+    private boolean wideMode;        // manual "Wide" toggle: shorter/wider keys without the screen or app rotating
+    private boolean rotateMode;      // the whole keyboard turned 90 degrees in place; phone and app stay exactly as they are
+    private boolean suggHidden;      // manual "hide suggestions" toggle, to get the row's space back
+    private boolean previewHidden;   // manual "hide typed-text preview" toggle, to get that row's space back
     private long lastShiftTap;
     private EditorInfo editor;
     private Runnable repeat;
@@ -135,7 +144,14 @@ public class KeyboardService extends InputMethodService {
     /* ---------- lifecycle ---------- */
 
     @Override
-    public void onCreate() { super.onCreate(); instance = this; }
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+        wideMode = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_WIDE, false);
+        rotateMode = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_ROTATE, false);
+        suggHidden = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_SUGG_HIDDEN, false);
+        previewHidden = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getBoolean(KEY_PREVIEW_HIDDEN, false);
+    }
 
     @Override
     public View onCreateInputView() { return build(); }
@@ -149,6 +165,7 @@ public class KeyboardService extends InputMethodService {
     @Override
     public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
+        if (!restarting) { autofillRound++; autofill.clear(); showAutofill(); }
         if (pendingImage != null) schedulePendingImage(300);
     }
 
@@ -199,6 +216,125 @@ public class KeyboardService extends InputMethodService {
     private String lastLine = "";
     private boolean typedSinceSave;
 
+    /* ---------- preview of what is already typed (so Rotate's own window, which covers
+     * the app's text box, still lets you see your own text) ---------- */
+
+    private TextView previewText;
+    private HorizontalScrollView previewScroll;
+    private LinearLayout previewRow;
+    private TextView previewClearKey, previewCopyKey, previewEndKey;
+
+    private View previewBar() {
+        previewRow = new LinearLayout(this);
+        previewRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        previewClearKey = previewIcon("\u2715");       // small X: clears the whole field, same as the CLEAR tool key
+        previewClearKey.setOnClickListener(v -> {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.deleteSurroundingText(100000, 100000);
+            typedHere.setLength(0);
+            scheduleSuggest();
+        });
+        previewRow.addView(previewClearKey, new LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        previewScroll = new HorizontalScrollView(this);
+        previewScroll.setHorizontalScrollBarEnabled(false);
+        previewText = new TextView(this);
+        previewText.setTextColor(Color.WHITE);
+        previewText.setTextSize(land ? 13 : 15);
+        previewText.setSingleLine(true);               // no ellipsis - the row itself scrolls left/right to review it
+        previewText.setGravity(Gravity.CENTER_VERTICAL);
+        int pad = dp(8);
+        previewText.setPadding(pad, 0, pad, 0);
+        // Tap a letter in the preview to put the REAL cursor there, so a misspelled word can be
+        // fixed without deleting everything typed after it - backspace alone could only ever
+        // reach the very end of the field.
+        previewText.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() != MotionEvent.ACTION_UP) return true;
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) return true;
+            int tapOffset = previewText.getOffsetForPosition(e.getX(), e.getY());
+            CharSequence shown = previewText.getText();
+            CharSequence fullBefore = ic.getTextBeforeCursor(100000, 0);
+            int fullLen = fullBefore == null ? 0 : fullBefore.length();
+            int shownLen = shown == null ? 0 : shown.length();
+            int abs = Math.max(0, Math.min(fullLen, (fullLen - shownLen) + tapOffset));
+            ic.setSelection(abs, abs);
+            scheduleSuggest();
+            return true;
+        });
+        previewScroll.addView(previewText, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setBg(previewScroll, KEY);
+        previewRow.addView(previewScroll, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+
+        previewCopyKey = previewIcon("\u2398");        // small copy glyph: copies the whole field, same as the COPY tool key
+        previewCopyKey.setOnClickListener(v -> copyAll(getCurrentInputConnection()));
+        previewRow.addView(previewCopyKey, new LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        previewEndKey = previewIcon("\u21E5");         // small "to end" arrow: jumps the cursor past all typed text
+        previewEndKey.setOnClickListener(v -> {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) return;
+            CharSequence b = ic.getTextBeforeCursor(100000, 0);
+            CharSequence a = ic.getTextAfterCursor(100000, 0);
+            int end = (b == null ? 0 : b.length()) + (a == null ? 0 : a.length());
+            ic.setSelection(end, end);
+            scheduleSuggest();
+        });
+        previewRow.addView(previewEndKey, new LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        return previewRow;
+    }
+
+    private TextView previewIcon(String glyph) {
+        TextView t = new TextView(this);
+        t.setText(glyph);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(14);
+        t.setGravity(Gravity.CENTER);
+        setBg(t, KEY);
+        return t;
+    }
+
+    private boolean passwordField() {
+        if (editor == null) return false;
+        switch (editor.inputType & InputType.TYPE_MASK_VARIATION) {
+            case InputType.TYPE_TEXT_VARIATION_PASSWORD:
+            case InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:
+            case InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD:
+                return true;
+            default:
+                return (editor.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER
+                        && (editor.inputType & InputType.TYPE_NUMBER_VARIATION_PASSWORD) != 0;
+        }
+    }
+
+    private void refreshPreview() {
+        if (previewRow == null) return;
+        boolean on = typingInField() && !passwordField() && !previewHidden;
+        previewRow.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (!on) return;
+        InputConnection ic = getCurrentInputConnection();
+        CharSequence b = textBefore(ic);
+        previewText.setText(b == null || b.length() == 0 ? " " : b.toString());
+        previewScroll.post(() -> previewScroll.fullScroll(View.FOCUS_RIGHT));   // land on the cursor end by default
+    }
+
+    private void togglePreview() {
+        previewHidden = !previewHidden;
+        getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putBoolean(KEY_PREVIEW_HIDDEN, previewHidden).apply();
+        toast(previewHidden ? "Text preview hidden" : "Text preview shown");
+        setInputView(build());
+    }
+
+    private void toggleSugg() {
+        suggHidden = !suggHidden;
+        getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putBoolean(KEY_SUGG_HIDDEN, suggHidden).apply();
+        toast(suggHidden ? "Suggestions hidden" : "Suggestions shown");
+        setInputView(build());
+    }
+
     private View suggestBar() {
         if (suggest == null) suggest = new Suggest(this);
         suggest.load();
@@ -220,7 +356,7 @@ public class KeyboardService extends InputMethodService {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
         shownKey = null;
         showAutofill();
-        suggestRow.setVisibility(suggestField() || emailField() ? View.VISIBLE : View.GONE);
+        suggestRow.setVisibility(!suggHidden && (suggestField() || emailField()) ? View.VISIBLE : View.GONE);
         scheduleSuggest();
         return suggestRow;
     }
@@ -316,13 +452,7 @@ public class KeyboardService extends InputMethodService {
         typedSinceSave = true;
         scheduleSuggest();
     }
-
-    @Override
-    public void onStartInput(EditorInfo info, boolean restarting) {
-        super.onStartInput(info, restarting);
-        if (!restarting) { autofillRound++; autofill.clear(); showAutofill(); }
-    }
-
+
     @Override
     @android.annotation.TargetApi(30)
     public InlineSuggestionsRequest onCreateInlineSuggestionsRequest(android.os.Bundle uiExtras) {
@@ -391,11 +521,12 @@ public class KeyboardService extends InputMethodService {
     }
 
     private void refreshSuggest() {
+        refreshPreview();
         if (suggestRow == null) return;
         InputConnection ic = getCurrentInputConnection();
         watchLine(ic);
         boolean words = suggestField(), email = emailField();
-        boolean on = typingInField() && (!autofill.isEmpty() || (words || email) && !layer.equals("pad"));
+        boolean on = typingInField() && !suggHidden && (!autofill.isEmpty() || (words || email) && !layer.equals("pad"));
         suggestRow.setVisibility(on ? View.VISIBLE : View.GONE);
         if (!on) return;
 
@@ -491,12 +622,15 @@ public class KeyboardService extends InputMethodService {
     /* ---------- building the keyboard ---------- */
 
     private View build() {
-        land = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        // "Wide" is a manual stand-in for real landscape: the phone and the app stay portrait,
+        // but the keys get the same shorter rows/bigger-feeling layout as true landscape would give.
+        land = wideMode || getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
         root.setPadding(dp(3), dp(4), dp(3), dp(4));
 
+        root.addView(previewBar(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 28 : 34)));
         root.addView(suggestBar(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 32 : 40)));
 
         LinearLayout tools = new LinearLayout(this);
@@ -531,6 +665,14 @@ public class KeyboardService extends InputMethodService {
         if (vrecording) setBg(camKey, REC);
         addOverflow(moreRow, "OCR", "\uD83D\uDDBC");
         addOverflow(moreRow, "DRAW", "\uD83C\uDFA8");
+        wideKey = overflowKey(moreRow, "WIDE", "\u2194");          // "Wide": shorter, roomier keys, screen stays put
+        if (wideMode) setBg(wideKey, ACCENT);
+        rotKey = overflowKey(moreRow, "ROTATE", "\u21BB");         // turns the whole keyboard 90 degrees in place
+        if (rotateMode) setBg(rotKey, ACCENT);
+        suggKey = overflowKey(moreRow, "SUGG", "\uD83D\uDCAC");    // hides the word-suggestions row to free up space
+        if (suggHidden) setBg(suggKey, ACCENT);
+        previewKey = overflowKey(moreRow, "PREVTOG", "\uD83D\uDC41");  // hides the typed-text preview row to free up space
+        if (previewHidden) setBg(previewKey, ACCENT);
 
         voiceRow = new LinearLayout(this);
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -711,7 +853,51 @@ public class KeyboardService extends InputMethodService {
         root.addView(keysArea, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         render();
-        return root;
+        return rotateMode ? wrapRotated(root) : root;
+    }
+
+    /** Turns the whole keyboard 90 degrees in place: the phone and the app above it do not move or
+     *  resize at all, only this view's own content is rotated inside the same bottom strip of the
+     *  screen the keyboard always occupies.
+     *  Two earlier attempts both broke because they forced content's own LAYOUT width down to a
+     *  square box before rotating it. That shrank the real measured width every row - including the
+     *  scrollable "more tools" row (Paste/Copy/Clear/camera/gallery/...) - was laid out at, so that
+     *  row reflowed/overlapped instead of just turning sideways, and the reserved window height no
+     *  longer matched what actually got painted, letting the result bleed up over the app above it.
+     *  The fix: never touch content's own width or height at all - let it measure and lay out exactly
+     *  as it does normally, at the phone's full width. Only the PAINTING is transformed: shrink it
+     *  horizontally and stretch it vertically by the inverse amounts (so every row, including the
+     *  scrollable one, still measures and renders at its true, working width), then rotate 90 degrees
+     *  about its own true centre. That maps content's own (full-width, normal-height) box exactly
+     *  onto itself turned sideways - filling the phone's full width with no gap and no overflow,
+     *  because the reserved window height is content's own untouched natural height. */
+    private View wrapRotated(final View content) {
+        final FrameLayout wrap = new FrameLayout(this);
+        wrap.setBackgroundColor(BG);
+        content.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        wrap.addView(content);
+        wrap.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override public void onGlobalLayout() {
+                int screenW = content.getWidth(), naturalH = content.getHeight();
+                if (screenW == 0 || naturalH == 0) return;        // not measured yet - wait for the next pass
+                wrap.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                // The rotated result is exactly content's own natural box turned sideways, so the
+                // window only ever needs to be as tall as that natural box already was.
+                ViewGroup.LayoutParams wlp = wrap.getLayoutParams();
+                if (wlp == null) wlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, naturalH);
+                else wlp.height = naturalH;
+                wrap.setLayoutParams(wlp);
+                // content's own LayoutParams/measured size is left exactly as it already is (full
+                // width, natural height) - nothing here ever shrinks what any row measures against.
+                content.setPivotX(screenW / 2f);
+                content.setPivotY(naturalH / 2f);
+                content.setScaleX(naturalH / (float) screenW);   // shrinks the painted width down to naturalH...
+                content.setScaleY(screenW / (float) naturalH);   // ...and stretches the painted height up to screenW
+                content.setRotation(90f);                         // so the 90-degree turn swaps them back to (screenW, naturalH)
+            }
+        });
+        return wrap;
     }
 
     private String[] rowsFor() {
@@ -731,7 +917,7 @@ public class KeyboardService extends InputMethodService {
 
     private void render() {
         keysArea.removeAllViews();
-        int h = layer.equals("pad") ? dp(land ? 44 : 60) : dp(land ? 38 : 48);
+        int h = layer.equals("pad") ? dp(land ? 50 : 68) : dp(land ? 44 : 56);
         for (String row : rowsFor()) {
             LinearLayout r = new LinearLayout(this);
             r.setOrientation(LinearLayout.HORIZONTAL);
@@ -802,6 +988,24 @@ public class KeyboardService extends InputMethodService {
         if (moreKey != null) moreKey.setText(moreMode ? "\u25B2" : "\u25CF\u25CF\u25CF");
     }
 
+    /** Manual "Wide" layout: screen and app stay exactly as they are, only the keyboard's own
+     *  rows get shorter and roomier - the same look it already gets automatically when the phone
+     *  is physically turned sideways, just triggered by this button instead. */
+    private void toggleWide() {
+        wideMode = !wideMode;
+        getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putBoolean(KEY_WIDE, wideMode).apply();
+        toast(wideMode ? "Wide keys on" : "Wide keys off");
+        setInputView(build());
+    }
+
+    /** Experimental: the whole keyboard turned 90 degrees, same screen position - see wrapRotated(). */
+    private void toggleRotate() {
+        rotateMode = !rotateMode;
+        getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putBoolean(KEY_ROTATE, rotateMode).apply();
+        toast(rotateMode ? "Keyboard rotated" : "Keyboard back to normal");
+        setInputView(build());
+    }
+
     private void unhighlightKey(View v) {
         v.animate().cancel();
         v.animate().scaleX(1f).scaleY(1f).setDuration(90).start();
@@ -815,7 +1019,7 @@ public class KeyboardService extends InputMethodService {
         t.setText(label);
         t.setGravity(Gravity.CENTER);
         t.setTextColor(Color.WHITE);
-        t.setTextSize(tool ? 14 : (layer.equals("pad") ? 26 : (land ? 17 : 20)));
+        t.setTextSize(tool ? 15 : (layer.equals("pad") ? 30 : (land ? 20 : 24)));   // letters always big, not just on request
         boolean special = tool || token.length() > 1;
         int color = special ? SPECIAL : KEY;
         if (token.equals("ENTER") || (token.equals("SHIFT") && (shift || caps))) color = ACCENT;
@@ -880,7 +1084,7 @@ public class KeyboardService extends InputMethodService {
                 else if (dirMode) dirKey("BACK");
                 else if (vhistMode) vhistKey("BACK");
                 else if (tallyMode) tallyKey("BACK");
-                else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                else { backspace(getCurrentInputConnection()); scheduleSuggest(); }
                 ui.postDelayed(this, 55);
             }
         };
@@ -920,6 +1124,10 @@ public class KeyboardService extends InputMethodService {
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
             case "MORE": toggleMore(); return;
+            case "WIDE": toggleWide(); return;
+            case "ROTATE": toggleRotate(); return;
+            case "SUGG": toggleSugg(); return;
+            case "PREVTOG": togglePreview(); return;
             case "VHIST": toggleVhist(); return;
             case "DIR": toggleDir(); return;
             case "APPS": toggleApps(); return;
@@ -947,9 +1155,10 @@ public class KeyboardService extends InputMethodService {
             }
             case "BACK":
                 if (typedHere.length() > 0) typedHere.setLength(typedHere.length() - 1);
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                backspace(ic);
+                scheduleSuggest();     // the app's own onUpdateSelection callback is not reliable enough to depend on
                 return;
-            case "SPACE": learnTyped(ic); rememberEmailNow(ic); typedSinceSave = true; typedHere.append(' '); if (ic != null) ic.commitText(" ", 1); return;
+            case "SPACE": learnTyped(ic); rememberEmailNow(ic); typedSinceSave = true; typedHere.append(' '); if (ic != null) ic.commitText(" ", 1); scheduleSuggest(); return;
             case "ENTER": enter(ic); return;
             case "CAM": {
                 Intent ci = new Intent(this, SnapActivity.class);
@@ -967,9 +1176,9 @@ public class KeyboardService extends InputMethodService {
             case "NUM": layer = "num"; render(); return;
             case "SYM": layer = "sym"; render(); return;
             case "ABC": layer = "abc"; render(); return;
-            case "PASTE": paste(ic); return;
+            case "PASTE": paste(ic); scheduleSuggest(); return;
             case "COPY": copyAll(ic); return;
-            case "CLEAR": if (ic != null) ic.deleteSurroundingText(100000, 100000); return;
+            case "CLEAR": if (ic != null) ic.deleteSurroundingText(100000, 100000); typedHere.setLength(0); scheduleSuggest(); return;
             case "MIC": toggleMic(); return;
             case "PROV": cycleProvider(); return;
             case "GLOBE": switchKeyboard(); return;
@@ -981,6 +1190,7 @@ public class KeyboardService extends InputMethodService {
                 typedHere.append(ch);
                 typedSinceSave = true;
                 ic.commitText(ch, 1);
+                scheduleSuggest();
                 if (shift && !caps) { shift = false; render(); }
         }
     }
@@ -1628,6 +1838,20 @@ public class KeyboardService extends InputMethodService {
         sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER);
     }
 
+    /** sendDownUpKeyEvents(KEYCODE_DEL) alone only works in apps that bother to turn a raw key
+     *  event back into a delete - several modern text boxes (Compose, WebView, custom editors)
+     *  don't, and the backspace key silently does nothing in them. Deleting through the
+     *  InputConnection directly is the documented, always-supported way to do this. */
+    private void backspace(InputConnection ic) {
+        if (ic == null) { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); return; }
+        CharSequence sel = ic.getSelectedText(0);
+        if (sel != null && sel.length() > 0) { ic.commitText("", 1); return; }
+        CharSequence before = ic.getTextBeforeCursor(2, 0);
+        int n = (before != null && before.length() == 2
+                && Character.isSurrogatePair(before.charAt(0), before.charAt(1))) ? 2 : 1;
+        ic.deleteSurroundingText(n, 0);
+    }
+
     private void paste(InputConnection ic) {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         ClipData d = cm == null ? null : cm.getPrimaryClip();
@@ -1668,15 +1892,18 @@ public class KeyboardService extends InputMethodService {
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 
     /** Called by OcrActivity once the user approves the recognized (and possibly corrected) text;
-     *  it reuses the same editable preview box as voice typing (Apply / Copy / Discard). */
-    static void deliverOcrText(String text) {
+     *  it reuses the same editable preview box as voice typing (Apply / Copy / Discard). Returns
+     *  false when the keyboard isn't the active input right now (e.g. opened via Share from another
+     *  app) - OcrActivity falls back to the clipboard in that case. */
+    static boolean deliverOcrText(String text) {
         KeyboardService s = instance;
-        if (s == null || text == null || text.trim().isEmpty()) return;
+        if (s == null || text == null || text.trim().isEmpty()) return false;
         s.ui.post(() -> {
             s.pendingVoice = s.pendingVoice == null ? text.trim() : s.pendingVoice + " " + text.trim();
             s.vCursor = s.pendingVoice.length();
             s.updateVoice(true);
         });
+        return true;
     }
 
     /* The drawing page has the focus when Insert is pressed, so the picture has to wait until the

@@ -2,6 +2,9 @@ package com.shiyas.keyboard;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -32,6 +35,17 @@ public class OcrActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Intent in = getIntent();
+        if (in != null && Intent.ACTION_SEND.equals(in.getAction())) {
+            // Launched from another app's Share sheet (Gallery/Files/WhatsApp...) - the image is
+            // already picked, so skip straight to recognizing it instead of asking camera-or-gallery.
+            Uri shared = in.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (shared == null) { Toast.makeText(this, "No image received", Toast.LENGTH_SHORT).show(); finish(); return; }
+            Bitmap bmp = decodeDownsampled(shared);
+            if (bmp == null) { Toast.makeText(this, "Could not open that image", Toast.LENGTH_SHORT).show(); finish(); return; }
+            recognize(bmp);
+            return;
+        }
         new AlertDialog.Builder(this)
                 .setTitle("Read text from...")
                 .setItems(new CharSequence[]{"Scanner (camera)", "Gallery"}, (d, which) -> {
@@ -127,7 +141,14 @@ public class OcrActivity extends Activity {
                 .setView(box)
                 .setCancelable(false)
                 .setPositiveButton("Use this text", (d, w) -> {
-                    KeyboardService.deliverOcrText(box.getText().toString());
+                    String finalText = box.getText().toString();
+                    boolean delivered = KeyboardService.deliverOcrText(finalText);
+                    // Also always copy to the clipboard - the keyboard may not be the active input
+                    // right now (e.g. when opened via Share from Gallery/WhatsApp), so this is the
+                    // one path that always works: paste it in wherever is needed next.
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Recognized text", finalText));
+                    Toast.makeText(this, delivered ? "Copied, and added to the keyboard" : "Copied to clipboard", Toast.LENGTH_SHORT).show();
                     finish();
                 })
                 .setNegativeButton("Cancel", (d, w) -> finish())
