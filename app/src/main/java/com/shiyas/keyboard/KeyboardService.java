@@ -555,10 +555,14 @@ public class KeyboardService extends InputMethodService {
         final int tokenLength = token.length(), lineLength = line.length();
         for (String e : emails)
             addChip(e, third, v -> replaceTyped(tokenLength, e), () -> Memory.forget(this, e));
-        for (String w : next)
+        // a sentence being retyped comes right after the two best words, in sight without swiping
+        int before = line.length() < 2 ? next.size() : Math.min(2, next.size());
+        for (String w : next.subList(0, before))
             addChip(w, third, v -> useSuggestion(w), () -> suggest.forget(w));
         for (String s : texts)
             addChip(s, third, v -> replaceTyped(lineLength, s), () -> Memory.forget(this, s));
+        for (String w : next.subList(before, next.size()))
+            addChip(w, third, v -> useSuggestion(w), () -> suggest.forget(w));
         suggestScroll.scrollTo(0, 0);
     }
 

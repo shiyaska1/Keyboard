@@ -169,8 +169,8 @@ public class Suggest {
         for (Map.Entry<String, Integer> e : learned.entrySet()) {
             String k = e.getKey();
             int sp = k.indexOf(' ');
-            // an unknown word has to be typed twice before it is offered, so one-off typos stay out
-            if (sp < 0) { if (e.getValue() >= 2) words.add(k); }
+            // a word is offered after being typed once; long-press removes a typo
+            if (sp < 0) words.add(k);
             else if (!prev.isEmpty() && k.startsWith(prev + " ")) {
                 String w = k.substring(sp + 1);
                 if (w.startsWith(p) && !w.equals(p)) score.put(w, 5000 + e.getValue() * 100);
@@ -198,7 +198,7 @@ public class Suggest {
 
     private void add(Map<String, Integer> score, String w, int extra) {
         Integer had = score.get(w), r = rank.get(w), n = learned.get(w);
-        int s = (r == null ? 0 : r) + (n == null ? 0 : Math.min(n, 100) * 150) + extra;
+        int s = (r == null ? 0 : r) + (n == null ? 0 : 2000 + Math.min(n, 100) * 150) + extra;
         if (had == null) score.put(w, s);
         else if (extra == 0) score.put(w, had + s);
     }
