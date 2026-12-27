@@ -159,7 +159,9 @@ public class Suggest {
         save();
     }
 
-    /** Up to three words, best first. */
+    /** Up to MAX_SHOWN words, best first. */
+    private static final int MAX_SHOWN = 15;
+
     List<String> get(String prev, String typed) {
         final String p = typed.toLowerCase();
         final Map<String, Integer> score = new HashMap<>();
@@ -178,12 +180,12 @@ public class Suggest {
             for (String w : words) if (w.length() > p.length() && w.startsWith(p)) add(score, w, 0);
             if (score.size() < 3 && p.length() >= 3 && !words.contains(p))
                 for (String w : words) if (oneEdit(p, w)) add(score, w, -20000);     // spelling fixes go last
-        } else if (score.size() < 3) {
+        } else if (score.size() < MAX_SHOWN) {
             for (String w : words) if (rank.containsKey(w) || learned.containsKey(w)) add(score, w, -20000);
         }
         List<String> out = new ArrayList<>(score.keySet());
         Collections.sort(out, (a, b) -> score.get(b) - score.get(a));
-        if (out.size() > 3) out = new ArrayList<>(out.subList(0, 3));
+        if (out.size() > MAX_SHOWN) out = new ArrayList<>(out.subList(0, MAX_SHOWN));
         if (!typed.isEmpty() && Character.isUpperCase(typed.charAt(0))) {
             boolean all = typed.length() > 1 && typed.equals(typed.toUpperCase());
             for (int i = 0; i < out.size(); i++) {

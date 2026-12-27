@@ -26,6 +26,12 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.HorizontalScrollView;
+import android.view.inputmethod.InlineSuggestion;
+import android.view.inputmethod.InlineSuggestionsRequest;
+import android.view.inputmethod.InlineSuggestionsResponse;
+import android.widget.inline.InlinePresentationSpec;
+import androidx.autofill.inline.UiVersions;
+import androidx.autofill.inline.v1.InlineSuggestionUi;
 import android.widget.ScrollView;
 import java.util.List;
 import android.widget.LinearLayout;
@@ -152,6 +158,8 @@ public class KeyboardService extends InputMethodService {
         editor = info;
         if (pendingImage != null) schedulePendingImage(300);
         if (!restarting) {
+            flushLine();
+            typedSinceSave = false;
             int cls = info == null ? 0 : (info.inputType & InputType.TYPE_MASK_CLASS);
             boolean numeric = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
                     || cls == InputType.TYPE_CLASS_DATETIME;
@@ -180,39 +188,173 @@ public class KeyboardService extends InputMethodService {
 
     private Suggest suggest;
     private LinearLayout suggestRow;
-    private final TextView[] suggestCells = new TextView[3];
+    private LinearLayout autofillBox, wordBox;
+    private HorizontalScrollView suggestScroll;
+    private String shownKey;
     private final Runnable suggestNow = this::refreshSuggest;
+    /** Chips from the phone's autofill service (Google, password manager), Android 11 and newer. */
+    private final java.util.List<View> autofill = new java.util.ArrayList<>();
+    private int autofillRound;
+    /** The line last seen in the box, remembered once it is sent or the box is left. */
+    private String lastLine = "";
+    private boolean typedSinceSave;
 
     private View suggestBar() {
         if (suggest == null) suggest = new Suggest(this);
         suggest.load();
+        suggestScroll = new HorizontalScrollView(this);
+        suggestScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        autofillBox = new LinearLayout(this);
+        autofillBox.setGravity(Gravity.CENTER_VERTICAL);
+        wordBox = new LinearLayout(this);
+        row.addView(autofillBox, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        row.addView(wordBox, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        suggestScroll.addView(row, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
         suggestRow = new LinearLayout(this);
-        suggestRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < 3; i++) {
-            TextView t = new TextView(this);
-            t.setGravity(Gravity.CENTER);
-            t.setTextColor(Color.WHITE);
-            t.setTextSize(16);
-            t.setSingleLine(true);
-            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            setBg(t, KEY);
-            t.setOnClickListener(v -> useSuggestion(((TextView) v).getText().toString()));
-            t.setOnLongClickListener(v -> {
-                String w = ((TextView) v).getText().toString();
-                if (w.isEmpty()) return true;
-                suggest.forget(w);
-                toast("Forgot \"" + w + "\"");
-                scheduleSuggest();
-                return true;
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
-            suggestRow.addView(t, lp);
-            suggestCells[i] = t;
-        }
-        suggestRow.setVisibility(suggestField() ? View.VISIBLE : View.GONE);
+        suggestRow.addView(suggestScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        shownKey = null;
+        showAutofill();
+        suggestRow.setVisibility(suggestField() || emailField() ? View.VISIBLE : View.GONE);
         scheduleSuggest();
         return suggestRow;
+    }
+
+    private void showAutofill() {
+        if (autofillBox == null) return;
+        autofillBox.removeAllViews();
+        for (View v : autofill) {
+            if (v == null) continue;
+            if (v.getParent() != null) ((android.view.ViewGroup) v.getParent()).removeView(v);
+            autofillBox.addView(v);
+        }
+    }
+
+    private void addChip(String text, int minWidth, View.OnClickListener use, Runnable forget) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setGravity(Gravity.CENTER);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(16);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setMaxWidth(dp(230));
+        t.setMinWidth(minWidth);
+        t.setPadding(dp(10), 0, dp(10), 0);
+        setBg(t, KEY);
+        t.setOnClickListener(use);
+        t.setOnLongClickListener(v -> {
+            forget.run();
+            toast("Forgot \"" + text + "\"");
+            shownKey = null;
+            scheduleSuggest();
+            return true;
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT);
+        lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        wordBox.addView(t, lp);
+    }
+
+    private boolean emailField() {
+        if (editor == null || (editor.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
+        int v = editor.inputType & InputType.TYPE_MASK_VARIATION;
+        return v == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || v == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS;
+    }
+
+    private boolean mayRemember() {
+        return editor != null && (editor.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0;
+    }
+
+    /** Text on the cursor's line, up to the cursor. */
+    private String lineBefore(InputConnection ic) {
+        CharSequence b = ic == null ? null : ic.getTextBeforeCursor(400, 0);
+        String s = (b != null ? b : typedHere).toString();
+        return s.substring(s.lastIndexOf('\n') + 1);
+    }
+
+    /** The unbroken run of characters at the end, e.g. a half-typed e-mail address. */
+    private static String lastToken(String s) {
+        int i = s.length();
+        while (i > 0 && !Character.isWhitespace(s.charAt(i - 1))) i--;
+        return s.substring(i);
+    }
+
+    private void flushLine() {
+        if (typedSinceSave && !lastLine.isEmpty()) {
+            Memory.rememberEmails(this, lastLine);
+            Memory.rememberText(this, lastLine);
+            typedSinceSave = false;
+        }
+        lastLine = "";
+    }
+
+    /** Keeps lastLine up to date; an emptied box means the message was sent. */
+    private void watchLine(InputConnection ic) {
+        if (ic == null || !mayRemember() || !(mayLearn() || emailField())) return;
+        String line = lineBefore(ic);
+        if (!line.isEmpty()) { lastLine = line; return; }
+        CharSequence after = ic.getTextAfterCursor(1, 0);
+        if (after == null || after.length() == 0) flushLine();
+    }
+
+    /** Swaps what is typed (the last "typed" characters) for the full text. */
+    private void replaceTyped(int typed, String text) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        ic.beginBatchEdit();
+        ic.deleteSurroundingText(typed, 0);
+        ic.commitText(text, 1);
+        ic.endBatchEdit();
+        typedHere.setLength(0);
+        typedHere.append(text);
+        typedSinceSave = true;
+        scheduleSuggest();
+    }
+
+    @Override
+    public void onStartInput(EditorInfo info, boolean restarting) {
+        super.onStartInput(info, restarting);
+        if (!restarting) { autofillRound++; autofill.clear(); showAutofill(); }
+    }
+
+    @Override
+    @android.annotation.TargetApi(30)
+    public InlineSuggestionsRequest onCreateInlineSuggestionsRequest(android.os.Bundle uiExtras) {
+        UiVersions.StylesBuilder styles = UiVersions.newStylesBuilder();
+        styles.addStyle(InlineSuggestionUi.newStyleBuilder().build());
+        InlinePresentationSpec spec = new InlinePresentationSpec.Builder(
+                new android.util.Size(dp(40), dp(24)), new android.util.Size(dp(260), dp(48)))
+                .setStyle(styles.build()).build();
+        return new InlineSuggestionsRequest.Builder(java.util.Collections.singletonList(spec))
+                .setMaxSuggestionCount(6).build();
+    }
+
+    @Override
+    @android.annotation.TargetApi(30)
+    public boolean onInlineSuggestionsResponse(InlineSuggestionsResponse response) {
+        final int round = ++autofillRound;
+        java.util.List<InlineSuggestion> got = response.getInlineSuggestions();
+        autofill.clear();
+        for (int i = 0; i < got.size(); i++) autofill.add(null);       // keeps the service's order
+        showAutofill();
+        scheduleSuggest();
+        android.util.Size size = new android.util.Size(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(land ? 28 : 36));
+        for (int i = 0; i < got.size(); i++) {
+            final int at = i;
+            got.get(i).inflate(this, size, getMainExecutor(), view -> {
+                if (view == null || round != autofillRound) return;
+                autofill.set(at, view);
+                showAutofill();
+            });
+        }
+        return true;
     }
 
     /** Ordinary text only: never passwords, e-mail or web addresses, or numbers. */
@@ -250,18 +392,43 @@ public class KeyboardService extends InputMethodService {
 
     private void refreshSuggest() {
         if (suggestRow == null) return;
-        boolean on = suggestField() && typingInField() && !layer.equals("pad");
+        InputConnection ic = getCurrentInputConnection();
+        watchLine(ic);
+        boolean words = suggestField(), email = emailField();
+        boolean on = typingInField() && (!autofill.isEmpty() || (words || email) && !layer.equals("pad"));
         suggestRow.setVisibility(on ? View.VISIBLE : View.GONE);
         if (!on) return;
-        InputConnection ic = getCurrentInputConnection();
-        CharSequence b = textBefore(ic);
+
+        java.util.List<String> emails = new java.util.ArrayList<>(), next = new java.util.ArrayList<>(),
+                texts = new java.util.ArrayList<>();
+        String line = words || email ? lineBefore(ic) : "";
+        String token = lastToken(line);
         CharSequence a = ic == null ? null : ic.getTextAfterCursor(1, 0);
-        java.util.List<String> words = java.util.Collections.emptyList();
-        if (b != null && (a == null || a.length() == 0 || !Suggest.wordChar(a.charAt(0)))) {      // not inside a word
-            String[] t = Suggest.tail(b);
-            words = suggest.get(t[0], t[1]);
+        boolean atEnd = a == null || a.length() == 0 || !Suggest.wordChar(a.charAt(0));      // not inside a word
+        if (atEnd && !layer.equals("pad")) {
+            if (email || words && token.length() >= 2) emails = Memory.emails(this, token);
+            if (words) {
+                CharSequence b = textBefore(ic);
+                String[] t = Suggest.tail(b);
+                next = suggest.get(t[0], t[1]);
+                texts = Memory.texts(this, line);
+            }
         }
-        for (int i = 0; i < 3; i++) suggestCells[i].setText(i < words.size() ? words.get(i) : "");
+
+        // unchanged: leave the row where the finger scrolled it
+        String key = token + emails + next + line + texts;
+        if (key.equals(shownKey)) return;
+        shownKey = key;
+        wordBox.removeAllViews();
+        int third = getResources().getDisplayMetrics().widthPixels / 3 - dp(6);
+        final int tokenLength = token.length(), lineLength = line.length();
+        for (String e : emails)
+            addChip(e, third, v -> replaceTyped(tokenLength, e), () -> Memory.forget(this, e));
+        for (String w : next)
+            addChip(w, third, v -> useSuggestion(w), () -> suggest.forget(w));
+        for (String s : texts)
+            addChip(s, third, v -> replaceTyped(lineLength, s), () -> Memory.forget(this, s));
+        suggestScroll.scrollTo(0, 0);
     }
 
     private void useSuggestion(String word) {
@@ -280,6 +447,7 @@ public class KeyboardService extends InputMethodService {
         }
         typedHere.setLength(0);
         typedHere.append(word).append(' ');
+        typedSinceSave = true;
         if (mayLearn()) suggest.learn(t[0], word);
         if (shift && !caps) { shift = false; render(); }
         scheduleSuggest();
@@ -300,6 +468,10 @@ public class KeyboardService extends InputMethodService {
         if (!t[1].isEmpty()) suggest.learn(t[0], t[1]);
     }
 
+    private void rememberEmailNow(InputConnection ic) {
+        if (mayRemember() && (emailField() || suggestField())) Memory.rememberEmails(this, lineBefore(ic));
+    }
+
     @Override
     public void onUpdateSelection(int os, int oe, int ns, int ne, int cs, int ce) {
         super.onUpdateSelection(os, oe, ns, ne, cs, ce);
@@ -309,6 +481,10 @@ public class KeyboardService extends InputMethodService {
     @Override
     public void onFinishInputView(boolean finishing) {
         super.onFinishInputView(finishing);
+        flushLine();
+        autofillRound++;
+        autofill.clear();
+        showAutofill();
         if (suggest != null) suggest.save();
     }
 
@@ -773,7 +949,7 @@ public class KeyboardService extends InputMethodService {
                 if (typedHere.length() > 0) typedHere.setLength(typedHere.length() - 1);
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
                 return;
-            case "SPACE": learnTyped(ic); typedHere.append(' '); if (ic != null) ic.commitText(" ", 1); return;
+            case "SPACE": learnTyped(ic); rememberEmailNow(ic); typedSinceSave = true; typedHere.append(' '); if (ic != null) ic.commitText(" ", 1); return;
             case "ENTER": enter(ic); return;
             case "CAM": {
                 Intent ci = new Intent(this, SnapActivity.class);
@@ -803,6 +979,7 @@ public class KeyboardService extends InputMethodService {
                 if (tok.length() == 1 && !Suggest.wordChar(tok.charAt(0))) learnTyped(ic);
                 if (layer.equals("abc") && (shift || caps)) ch = tok.toUpperCase();
                 typedHere.append(ch);
+                typedSinceSave = true;
                 ic.commitText(ch, 1);
                 if (shift && !caps) { shift = false; render(); }
         }
@@ -1434,6 +1611,9 @@ public class KeyboardService extends InputMethodService {
 
     private void enter(InputConnection ic) {
         learnTyped(ic);
+        rememberEmailNow(ic);
+        if (ic != null && mayRemember() && mayLearn()) lastLine = lineBefore(ic);
+        flushLine();
         typedHere.setLength(0);
         if (editor != null && ic != null) {
             int action = editor.imeOptions & EditorInfo.IME_MASK_ACTION;
