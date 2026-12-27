@@ -39,7 +39,7 @@ public class Uploader {
             int code = c.getResponseCode();
             long size = c.getContentLength();
             if (code != 200 || size >= 0 && size != data.length)
-                throw new IOException("uploaded, but " + name + " on the server is not this picture");
+                throw new IOException("uploaded, but " + name + " on the server is not this file");
         } finally {
             c.disconnect();
         }

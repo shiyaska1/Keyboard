@@ -97,6 +97,7 @@ public class KeyboardService extends InputMethodService {
     private LinearLayout snipPanel, snipList;
     private TextView queryView;
     private boolean snipMode;
+    private String filesOpen;                        // id of the snippet whose files are listed
     private String pendingVoice;
     private boolean voiceReplace;                    // the next transcript replaces the preview instead of joining it
     private LinearLayout voiceRow;
@@ -725,6 +726,7 @@ public class KeyboardService extends InputMethodService {
         LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3f);
         qlp.setMargins(dp(2), dp(2), dp(2), dp(2));
         top.addView(queryView, qlp);
+        top.addView(makeKey("SNIPNEW", "+ New", 1f, true));
         top.addView(makeKey("SNIPSAVE", "+ Save", 1f, true));
         top.addView(makeKey("SNIP", "\u2715", 0.6f, true));
         snipPanel.addView(top, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
@@ -732,7 +734,7 @@ public class KeyboardService extends InputMethodService {
         snipList = new LinearLayout(this);
         snipList.setOrientation(LinearLayout.VERTICAL);
         sv.addView(snipList);
-        snipPanel.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 100)));
+        snipPanel.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 72 : 130)));
         root.addView(snipPanel);
         refreshSnips();
 
@@ -1147,6 +1149,7 @@ public class KeyboardService extends InputMethodService {
             }
             case "SNIP": toggleSnip(); return;
             case "SNIPSAVE": saveSnip(ic); return;
+            case "SNIPNEW": editSnip(null); return;
             case "CALL": dialFieldNumber(ic, false); return;
             case "WA": dialFieldNumber(ic, true); return;
             case "SHIFT": {
@@ -1714,6 +1717,7 @@ public class KeyboardService extends InputMethodService {
     private void toggleSnip() {
         snipMode = !snipMode;
         query = "";
+        filesOpen = null;
         if (snipPanel != null) snipPanel.setVisibility(snipMode ? View.VISIBLE : View.GONE);
         refreshSnips();
     }
@@ -1745,15 +1749,15 @@ public class KeyboardService extends InputMethodService {
         snipList.removeAllViews();
         if (!snipMode) return;
         String q = query.trim().toLowerCase();
-        List<String[]> all = Snippets.load(this);
+        List<Snippets.Item> all = Snippets.load(this);
         int shown = 0;
-        for (final String[] sn : all) {
-            if (!q.isEmpty() && !sn[0].toLowerCase().contains(q) && !sn[1].toLowerCase().contains(q)) continue;
+        for (final Snippets.Item sn : all) {
+            if (!q.isEmpty() && !sn.title.toLowerCase().contains(q) && !sn.content.toLowerCase().contains(q)) continue;
             shown++;
             TextView row = new TextView(this);
-            String prev = sn[1].replace('\n', ' ');
+            String prev = sn.content.replace('\n', ' ');
             if (prev.length() > 50) prev = prev.substring(0, 50) + "...";
-            row.setText(sn[0] + "  -  " + prev);
+            row.setText(prev.isEmpty() ? sn.title : sn.title + "  -  " + prev);
             row.setSingleLine(true);
             row.setTextColor(Color.WHITE);
             row.setTextSize(15);
@@ -1762,23 +1766,132 @@ public class KeyboardService extends InputMethodService {
             setBg(row, KEY);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
             lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            row.setEllipsize(android.text.TextUtils.TruncateAt.END);
             row.setOnClickListener(v -> {
-                InputConnection ic = getCurrentInputConnection();
-                if (ic != null) ic.commitText(sn[1], 1);
+                if (sn.content.isEmpty()) { showFiles(sn.id); return; }
+                commitLong(sn.content);
                 toggleSnip();
             });
-            snipList.addView(row, lp);
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            line.addView(row, new LinearLayout.LayoutParams(0, dp(38), 1f));
+            if (!sn.files.isEmpty()) {
+                TextView clip = smallBtn("\uD83D\uDCCE" + sn.files.size());
+                clip.setOnClickListener(v -> showFiles(sn.id));
+                line.addView(clip);
+            }
+            TextView edit = smallBtn("\u270E");
+            edit.setOnClickListener(v -> editSnip(sn.id));
+            line.addView(edit);
+            lp.height = LinearLayout.LayoutParams.WRAP_CONTENT;
+            snipList.addView(line, lp);
+            if (sn.id.equals(filesOpen)) for (Snippets.Att a : sn.files) addFileRows(sn.id, a);
         }
         if (shown == 0) {
             TextView none = new TextView(this);
             none.setText(all.isEmpty()
-                    ? "No snippets yet. Type the content in the field, open this panel, type a title and tap Save. Or add them in the keyboard app."
+                    ? "No snippets yet. Tap + New, or type the content in the field, then type a title here and tap + Save."
                     : "No match");
             none.setTextColor(0xFF8A90A0);
             none.setTextSize(13);
             none.setPadding(dp(10), dp(6), dp(10), dp(6));
             snipList.addView(none);
         }
+    }
+
+    /** The editor is a normal page, so this keyboard can type into it. */
+    private void editSnip(String id) {
+        if (snipMode) toggleSnip();
+        Intent i = new Intent(this, SnippetActivity.class);
+        if (id != null) i.putExtra(SnippetActivity.EXTRA_ID, id);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(i);
+    }
+
+    private void showFiles(String id) {
+        filesOpen = id.equals(filesOpen) ? null : id;
+        refreshSnips();
+    }
+
+    /** A file's name, then what can be done with it. */
+    private void addFileRows(String snippetId, Snippets.Att a) {
+        TextView name = new TextView(this);
+        name.setText(a.name);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        name.setTextColor(0xFFC8CCD8);
+        name.setTextSize(13);
+        name.setPadding(dp(12), dp(4), dp(8), 0);
+        snipList.addView(name);
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        fileButton(line, "Send", () -> sendFile(a));
+        fileButton(line, "Download", () -> {
+            try { FileActions.download(this, a); toast("Saved to Downloads"); }
+            catch (Exception e) { toast("Download failed - open the snippet with \u270E and download there"); }
+        });
+        fileButton(line, "Share", () -> {
+            try { startActivity(FileActions.shareIntent(this, a, null)); }
+            catch (Exception e) { toast("Cannot share this file"); }
+        });
+        fileButton(line, "Link", () -> insertLink(snippetId, a));
+        snipList.addView(line);
+    }
+
+    private void fileButton(LinearLayout line, String label, Runnable action) {
+        TextView b = smallBtn(label);
+        b.setTextSize(13);
+        b.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        line.addView(b, lp);
+    }
+
+    /** Into the box when it takes this kind of file from a keyboard, otherwise shared to the same app. */
+    private void sendFile(Snippets.Att a) {
+        InputConnection ic = getCurrentInputConnection();
+        EditorInfo ei = getCurrentInputEditorInfo();
+        if (Build.VERSION.SDK_INT >= 25 && ic != null && ei != null && ei.contentMimeTypes != null) {
+            for (String m : ei.contentMimeTypes) {
+                if (m == null || !android.content.ClipDescription.compareMimeTypes(a.mime, m)) continue;
+                try {
+                    if (ic.commitContent(new android.view.inputmethod.InputContentInfo(FileShare.uri(this, a),
+                                    new android.content.ClipDescription(a.name, new String[]{a.mime}), null),
+                            InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)) return;
+                } catch (Exception ignored) { }
+                break;
+            }
+        }
+        String app = ei == null ? null : ei.packageName;
+        if (app != null && !app.equals(getPackageName())) {
+            try { startActivity(FileActions.shareIntent(this, a, app)); return; }
+            catch (Exception ignored) { }
+        }
+        try { startActivity(FileActions.shareIntent(this, a, null)); }
+        catch (Exception e) { toast("Cannot send this file"); }
+    }
+
+    /** Types the file's link, uploading it first if it has none. */
+    private void insertLink(String snippetId, Snippets.Att a) {
+        if (!a.link.isEmpty()) { commitLong(a.link); return; }
+        toast("Uploading...");
+        EditorInfo from = getCurrentInputEditorInfo();
+        String app = from == null ? null : from.packageName;
+        new Thread(() -> {
+            try {
+                String url = FileActions.upload(this, a);
+                ui.post(() -> {
+                    FileActions.rememberLink(this, snippetId, a.id, url);
+                    refreshSnips();
+                    EditorInfo now = getCurrentInputEditorInfo();
+                    if (getCurrentInputConnection() != null && now != null && app != null && app.equals(now.packageName)
+                            && isInputViewShown()) commitLong(url);
+                    else { copyText(url); toast("Link copied"); }
+                });
+            } catch (Exception e) {
+                ui.post(() -> toast("Upload failed: " + e.getMessage()));
+            }
+        }).start();
     }
 
     private void saveSnip(InputConnection ic) {
