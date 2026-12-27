@@ -177,6 +177,11 @@ public class MainActivity extends Activity {
         dirNote.setGravity(Gravity.START);
         col.addView(dirNote);
 
+        col.addView(button("Clear remembered e-mails and sentences", v -> {
+            Memory.clear(this);
+            Toast.makeText(this, "Cleared", Toast.LENGTH_SHORT).show();
+        }));
+
         col.addView(label("Backup & restore everything (keys, snippets, directory, quick links)", 16, true));
         col.addView(button("Download backup", v -> backupSettings()));
         col.addView(button("Restore from backup", v -> {
