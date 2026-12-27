@@ -180,6 +180,7 @@ public class MainActivity extends Activity {
             contentField.setText("");
             refreshSnips();
         }));
+        col.addView(button("New snippet with files", v -> startActivity(new Intent(this, SnippetActivity.class))));
         snipHolder = new LinearLayout(this);
         snipHolder.setOrientation(LinearLayout.VERTICAL);
         col.addView(snipHolder);
@@ -198,7 +199,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Cleared", Toast.LENGTH_SHORT).show();
         }));
 
-        col.addView(label("Backup & restore everything (keys, snippets, directory, quick links)", 16, true));
+        col.addView(label("Backup & restore everything (keys, snippets and their files, directory, quick links)", 16, true));
         col.addView(button("Download backup", v -> backupSettings()));
         col.addView(button("Restore from backup", v -> {
             Intent gi = new Intent(Intent.ACTION_GET_CONTENT);
@@ -218,11 +219,6 @@ public class MainActivity extends Activity {
      *  backs up the API keys, provider choice, snippets, directory and quick links together. */
     private void backupSettings() {
         try {
-            org.json.JSONObject out = new org.json.JSONObject();
-            for (java.util.Map.Entry<String, ?> e : getSharedPreferences(PREFS, MODE_PRIVATE).getAll().entrySet()) {
-                Object val = e.getValue();
-                if (val instanceof String) out.put(e.getKey(), (String) val);
-            }
             String name = "RedPencilBackup_" + System.currentTimeMillis() + ".json";
             android.net.Uri uri;
             if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -237,8 +233,9 @@ public class MainActivity extends Activity {
             }
             if (uri == null) { Toast.makeText(this, "Could not create the backup file", Toast.LENGTH_SHORT).show(); return; }
             try (java.io.OutputStream o = uri.getScheme().equals("file")
-                    ? new java.io.FileOutputStream(uri.getPath()) : getContentResolver().openOutputStream(uri)) {
-                o.write(out.toString(2).getBytes("UTF-8"));
+                    ? new java.io.FileOutputStream(uri.getPath()) : getContentResolver().openOutputStream(uri);
+                 android.util.JsonWriter w = new android.util.JsonWriter(new java.io.OutputStreamWriter(o, "UTF-8"))) {
+                writeBackup(w);
             }
             Toast.makeText(this, "Saved to Downloads: " + name, Toast.LENGTH_LONG).show();
         } catch (Exception e) {
@@ -246,20 +243,57 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Written piece by piece, one attached file at a time, so large files do not fill the memory. */
+    private void writeBackup(android.util.JsonWriter w) throws java.io.IOException {
+        w.beginObject();
+        for (java.util.Map.Entry<String, ?> e : getSharedPreferences(PREFS, MODE_PRIVATE).getAll().entrySet()) {
+            Object val = e.getValue();
+            if (val instanceof String) w.name(e.getKey()).value((String) val);
+        }
+        w.name(BACKUP_FILES).beginObject();
+        for (Snippets.Item it : Snippets.load(this)) {
+            for (Snippets.Att a : it.files) {
+                java.io.File f = Snippets.file(this, a.id);
+                if (!f.isFile()) continue;
+                byte[] data = new byte[(int) f.length()];
+                try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(f))) {
+                    in.readFully(data);
+                }
+                w.name(a.id).value(android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP));
+            }
+        }
+        w.endObject();
+        w.endObject();
+    }
+
+    private static final String BACKUP_FILES = "snipFiles";
+
     private void restoreSettings(Uri uri) {
         try {
-            StringBuilder sb = new StringBuilder();
-            try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) sb.append(new String(buf, 0, n, "UTF-8"));
-            }
-            org.json.JSONObject obj = new org.json.JSONObject(sb.toString());
             SharedPreferences.Editor ed = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
-            java.util.Iterator<String> it = obj.keys();
-            while (it.hasNext()) {
-                String k = it.next();
-                ed.putString(k, obj.optString(k, ""));
+            try (android.util.JsonReader r = new android.util.JsonReader(
+                    new java.io.InputStreamReader(getContentResolver().openInputStream(uri), "UTF-8"))) {
+                r.beginObject();
+                while (r.hasNext()) {
+                    String k = r.nextName();
+                    if (k.equals(BACKUP_FILES)) {
+                        r.beginObject();
+                        while (r.hasNext()) {
+                            String id = r.nextName();
+                            byte[] data = android.util.Base64.decode(r.nextString(), android.util.Base64.DEFAULT);
+                            if (!Snippets.validId(id)) continue;
+                            try (java.io.OutputStream o = new java.io.FileOutputStream(Snippets.file(this, id))) {
+                                o.write(data);
+                            }
+                        }
+                        r.endObject();
+                    } else if (r.peek() == android.util.JsonToken.STRING) {
+                        ed.putString(k, r.nextString());
+                    } else {
+                        r.skipValue();
+                    }
+                }
+                r.endObject();
             }
             ed.apply();
             recreate();
@@ -312,17 +346,16 @@ public class MainActivity extends Activity {
 
     private void refreshSnips() {
         snipHolder.removeAllViews();
-        List<String[]> all = Snippets.load(this);
-        for (int i = 0; i < all.size(); i++) {
-            final int idx = i;
-            final String[] sn = all.get(i);
-            Button b = button(sn[0] + "   (tap to delete)", v -> new AlertDialog.Builder(this)
-                    .setTitle("Delete this snippet?")
-                    .setMessage(sn[0] + "\n\n" + (sn[1].length() > 200 ? sn[1].substring(0, 200) + "..." : sn[1]))
-                    .setPositiveButton("Delete", (d, w) -> { Snippets.remove(this, idx); refreshSnips(); })
-                    .setNegativeButton("Cancel", null)
-                    .show());
-            snipHolder.addView(b);
+        for (final Snippets.Item sn : Snippets.load(this)) {
+            String files = sn.files.isEmpty() ? "" : "  \uD83D\uDCCE" + sn.files.size();
+            snipHolder.addView(button(sn.title + files + "   (tap to edit)", v ->
+                    startActivity(new Intent(this, SnippetActivity.class).putExtra(SnippetActivity.EXTRA_ID, sn.id))));
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (snipHolder != null) refreshSnips();     // back from the snippet editor
     }
 }
