@@ -43,7 +43,7 @@ public class Memory {
 
     static void rememberText(Context c, String text) {
         String s = text.trim();
-        if (s.length() < 8 || s.length() > 200 || s.indexOf(' ') < 0 || LONG_NUMBER.matcher(s).find()) return;
+        if (s.length() < 5 || s.length() > 200 || s.indexOf(' ') < 0 || LONG_NUMBER.matcher(s).find()) return;
         List<String> all = load(c, TEXTS);
         String low = s.toLowerCase();
         // also drops half-written versions of the same sentence
