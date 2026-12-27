@@ -57,6 +57,7 @@ public class DrawActivity extends Activity {
         bar.addView(barBtn("Clear", v -> canvas.clear()));
         bar.addView(barBtn("Cancel", v -> finish()));
         bar.addView(barBtn("Insert", v -> save()));
+        bar.addView(barBtn("Upload", v -> upload()));
         root.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
 
         setContentView(root);
@@ -82,7 +83,7 @@ public class DrawActivity extends Activity {
         t.setText(label);
         t.setGravity(Gravity.CENTER);
         t.setTextColor(Color.WHITE);
-        t.setTextSize(15);
+        t.setTextSize(13);
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setColor(0xFF2F6FED);
         g.setCornerRadius(dp(6));
@@ -115,11 +116,15 @@ public class DrawActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQ_PHOTO || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
+        final String mime = getContentResolver().getType(uri);
         new Thread(() -> {
             Bitmap b = loadPhoto(uri);
             runOnUiThread(() -> {
                 if (b == null) Toast.makeText(this, "Could not open that image", Toast.LENGTH_SHORT).show();
-                else canvas.setPhoto(b);
+                else {
+                    canvas.setPhoto(b);
+                    photoIsJpeg = "image/jpeg".equals(mime);
+                }
             });
         }).start();
     }
@@ -176,6 +181,51 @@ public class DrawActivity extends Activity {
                     // Older Android: a bare file Uri can't be safely handed to another app here
                     // (FileUriExposedException), so just confirm the gallery save.
                     Toast.makeText(this, "Saved to the gallery", Toast.LENGTH_SHORT).show();
+                }
+                finish();
+            });
+        }).start();
+    }
+
+    private boolean photoIsJpeg;
+    private boolean uploading;
+
+    /** Sends the picture to the upload page from Settings and types its link into the box.
+     *  A JPG photo goes up as 1.jpg, anything else as 1.png. */
+    private void upload() {
+        if (uploading) return;
+        android.content.SharedPreferences p = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        String url = p.getString(Uploader.KEY_URL, Uploader.DEFAULT_URL), key = p.getString(Uploader.KEY_KEY, "");
+        if (url.isEmpty() || key.isEmpty()) {
+            Toast.makeText(this, "Enter the upload URL and key in the keyboard app first", Toast.LENGTH_LONG).show();
+            return;
+        }
+        // a photo with no marks goes up at its own size, not the size of the screen
+        Bitmap bmp = canvas.unmarkedPhoto() != null ? canvas.unmarkedPhoto() : canvas.export();
+        if (bmp == null) { Toast.makeText(this, "Nothing drawn", Toast.LENGTH_SHORT).show(); return; }
+        boolean jpeg = canvas.hasPhoto() && photoIsJpeg;
+        uploading = true;
+        Toast.makeText(this, "Uploading...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            bmp.compress(jpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG, 90, out);
+            String link = null, error = null;
+            try {
+                link = Uploader.upload(url, key, jpeg ? "1.jpg" : "1.png", out.toByteArray());
+            } catch (Exception e) {
+                error = e.getMessage();
+            }
+            final String done = link, failed = error;
+            runOnUiThread(() -> {
+                uploading = false;
+                if (done == null) {      // the window stays open, so the drawing is not lost
+                    Toast.makeText(this, "Upload failed: " + failed, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (!KeyboardService.deliverText(done)) {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("link", done));
+                    Toast.makeText(this, "Uploaded - link copied", Toast.LENGTH_LONG).show();
                 }
                 finish();
             });
@@ -255,6 +305,10 @@ public class DrawActivity extends Activity {
             for (int i = 0; i < paths.size(); i++) backingCanvas.drawPath(paths.get(i), strokePaint(colors.get(i)));
             invalidate();
         }
+
+        boolean hasPhoto() { return photo != null; }
+
+        Bitmap unmarkedPhoto() { return paths.isEmpty() ? photo : null; }
 
         Bitmap export() {
             if (backing == null || (paths.isEmpty() && photo == null)) return null;

@@ -166,14 +166,14 @@ public class KeyboardService extends InputMethodService {
     public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
         if (!restarting) { autofillRound++; autofill.clear(); showAutofill(); }
-        if (pendingImage != null) schedulePendingImage(300);
+        if (pendingImage != null || pendingText != null) schedulePendingImage(300);
     }
 
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
         editor = info;
-        if (pendingImage != null) schedulePendingImage(300);
+        if (pendingImage != null || pendingText != null) schedulePendingImage(300);
         if (!restarting) {
             flushLine();
             typedSinceSave = false;
@@ -1135,6 +1135,7 @@ public class KeyboardService extends InputMethodService {
             case "DRAW": {
                 imageTarget = editor == null ? null : editor.packageName;
                 pendingImage = null;
+                pendingText = null;
                 Intent di = new Intent(this, DrawActivity.class);
                 di.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(di);
@@ -1911,6 +1912,7 @@ public class KeyboardService extends InputMethodService {
     private static final long IMAGE_WAIT_MS = 30000;
     private android.net.Uri pendingImage;
     private long pendingImageUntil;
+    private String pendingText;                      // waits for the box the same way a picture does
     private String imageTarget;                      // package of the field the drawing page was opened from
     private final Runnable insertPending = this::tryPendingImage;
     private final Runnable imageHint = () -> { if (pendingImage != null) toast("Tap the message box to insert the picture"); };
@@ -1929,6 +1931,18 @@ public class KeyboardService extends InputMethodService {
         return true;
     }
 
+    /** Like deliverImage, for text to be typed into that box. */
+    static boolean deliverText(String text) {
+        KeyboardService s = instance;
+        if (s == null) return false;
+        s.ui.post(() -> {
+            s.pendingText = text;
+            s.pendingImageUntil = System.currentTimeMillis() + IMAGE_WAIT_MS;
+            s.schedulePendingImage(700);
+        });
+        return true;
+    }
+
     private void schedulePendingImage(long delay) {
         ui.removeCallbacks(insertPending);
         ui.postDelayed(insertPending, delay);
@@ -1936,15 +1950,18 @@ public class KeyboardService extends InputMethodService {
 
     private void tryPendingImage() {
         android.net.Uri uri = pendingImage;
-        if (uri == null) return;
-        if (System.currentTimeMillis() > pendingImageUntil) { pendingImage = null; return; }
+        String text = pendingText;
+        if (uri == null && text == null) return;
+        if (System.currentTimeMillis() > pendingImageUntil) { pendingImage = null; pendingText = null; return; }
         EditorInfo ei = getCurrentInputEditorInfo();
         InputConnection ic = getCurrentInputConnection();
         // Not back in the original app's text field yet: onStartInput calls this again when it is.
         if (ic == null || ei == null || ei.inputType == InputType.TYPE_NULL
                 || (imageTarget != null && !imageTarget.equals(ei.packageName))) return;
         pendingImage = null;
-        insertImage(ic, ei, uri);
+        pendingText = null;
+        if (text != null) commitLong(text);
+        else insertImage(ic, ei, uri);
     }
 
     /** Straight into the box when it takes pictures from a keyboard (WhatsApp...); otherwise handed to the

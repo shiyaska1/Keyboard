@@ -131,11 +131,27 @@ public class MainActivity extends Activity {
         gemField.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GEM, ""));
         col.addView(gemField);
 
+        col.addView(label("Picture upload (the Upload button in the draw window)", 16, true));
+        final EditText urlField = new EditText(this);
+        urlField.setHint("Upload URL (https://...)");
+        urlField.setSingleLine(true);
+        urlField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        urlField.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(Uploader.KEY_URL, Uploader.DEFAULT_URL));
+        col.addView(urlField);
+        final EditText uploadKeyField = new EditText(this);
+        uploadKeyField.setHint("Upload key");
+        uploadKeyField.setSingleLine(true);
+        uploadKeyField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        uploadKeyField.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(Uploader.KEY_KEY, ""));
+        col.addView(uploadKeyField);
+
         col.addView(button("Save", v -> {
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .putString(KEY_ASM, keyField.getText().toString().trim())
                     .putString(KEY_GEM, gemField.getText().toString().trim())
                     .putString(KEY_SARVAM, sarvamField.getText().toString().trim())
+                    .putString(Uploader.KEY_URL, urlField.getText().toString().trim())
+                    .putString(Uploader.KEY_KEY, uploadKeyField.getText().toString().trim())
                     .putString(KEY_PROV, rg.getCheckedRadioButtonId() == 102 ? "gemini"
                             : rg.getCheckedRadioButtonId() == 101 ? "asm" : "sarvam").apply();
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
