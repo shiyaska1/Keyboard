@@ -707,6 +707,7 @@ public class KeyboardService extends InputMethodService {
         if (vrecording) setBg(camKey, REC);
         addOverflow(moreRow, "OCR", "\uD83D\uDDBC");
         addOverflow(moreRow, "DRAW", "\uD83C\uDFA8");
+        addOverflow(moreRow, "HWRITE", "\u270D");
         wideKey = overflowKey(moreRow, "WIDE", "\u2194");          // "Wide": shorter, roomier keys, screen stays put
         if (wideMode) setBg(wideKey, ACCENT);
         rotKey = overflowKey(moreRow, "ROTATE", "\u21BB");         // turns the whole keyboard 90 degrees in place
@@ -1247,6 +1248,12 @@ public class KeyboardService extends InputMethodService {
                 Intent di = new Intent(this, DrawActivity.class);
                 di.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(di);
+                return;
+            }
+            case "HWRITE": {
+                Intent hi = new Intent(this, HandwriteActivity.class);
+                hi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(hi);
                 return;
             }
             case "SNIP": toggleSnip(); return;
