@@ -77,11 +77,10 @@ public class KeyboardService extends InputMethodService {
     private HorizontalScrollView vhistQueryScroll;
     private boolean vhistMode;
     private String vhistQuery = "";
-    private LinearLayout tallyPanel, tallyList;
-    private TextView tallyQueryView, tallyTotalView;
+    private LinearLayout tallyPanel;
+    private TextView tallyQueryView;
     private HorizontalScrollView tallyQueryScroll;
     private boolean tallyMode;
-    private String tallyQuery = "";
     private MediaPlayer vPlayer;
     private String layer = "abc";
     private boolean shift, caps, land;
@@ -831,8 +830,8 @@ public class KeyboardService extends InputMethodService {
         tallyQueryScroll.setHorizontalScrollBarEnabled(false);
         setBg(tallyQueryScroll, 0xFF101217);
         tallyQueryView = new TextView(this);
-        tallyQueryView.setTextSize(16);
-        tallyQueryView.setGravity(Gravity.CENTER_VERTICAL);
+        tallyQueryView.setTextSize(22);
+        tallyQueryView.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         tallyQueryView.setPadding(dp(10), 0, dp(10), 0);
         tallyQueryView.setSingleLine(true);
         tallyQueryScroll.addView(tallyQueryView, new LinearLayout.LayoutParams(
@@ -840,22 +839,27 @@ public class KeyboardService extends InputMethodService {
         LinearLayout.LayoutParams tqlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3f);
         tqlp.setMargins(dp(2), dp(2), dp(2), dp(2));
         ttop.addView(tallyQueryScroll, tqlp);
-        ttop.addView(makeKey("TALLYSAVE", "+ Add", 1f, true));
-        ttop.addView(makeKey("TALLYCLR", "\u2716\u2716", 0.7f, true));
+        ttop.addView(makeKey("CALCINS", "\u2398 Insert", 1.2f, true));   // commits the result into the real text box
         ttop.addView(makeKey("TALLY", "\u2715", 0.6f, true));
         tallyPanel.addView(ttop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
-        ScrollView tsv = new ScrollView(this);
-        tallyList = new LinearLayout(this);
-        tallyList.setOrientation(LinearLayout.VERTICAL);
-        tsv.addView(tallyList);
-        tallyPanel.addView(tsv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 44 : 76)));
-        tallyTotalView = new TextView(this);
-        tallyTotalView.setTextColor(Color.WHITE);
-        tallyTotalView.setTextSize(15);
-        tallyTotalView.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        tallyTotalView.setPadding(dp(10), 0, dp(10), 0);
-        setBg(tallyTotalView, SPECIAL);
-        tallyPanel.addView(tallyTotalView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32)));
+        int ch = dp(land ? 32 : 40);
+        String[][] calcRows = {
+                {"CALCCLR:C", "CALCBACK:\u232B", "CALCPCT:%", "CALCDIV:\u00F7"},
+                {"CALC7:7", "CALC8:8", "CALC9:9", "CALCMUL:\u00D7"},
+                {"CALC4:4", "CALC5:5", "CALC6:6", "CALCSUB:\u2212"},
+                {"CALC1:1", "CALC2:2", "CALC3:3", "CALCADD:+"},
+                {"CALCDOT:.", "CALC0:0", "CALCSIGN:\u00B1", "CALCEQ:="},
+        };
+        for (String[] row : calcRows) {
+            LinearLayout r = new LinearLayout(this);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            for (String cell : row) {
+                String[] p = cell.split(":", 2);
+                boolean op = !Character.isDigit(p[1].charAt(0)) && !p[1].equals(".");
+                r.addView(makeKey(p[0], p[1], 1f, op));
+            }
+            tallyPanel.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ch));
+        }
         root.addView(tallyPanel);
         refreshTally();
 
@@ -888,6 +892,7 @@ public class KeyboardService extends InputMethodService {
 
         keysArea = new LinearLayout(this);
         keysArea.setOrientation(LinearLayout.VERTICAL);
+        keysArea.setVisibility(tallyMode ? View.GONE : View.VISIBLE);
         root.addView(keysArea, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         render();
@@ -1157,11 +1162,27 @@ public class KeyboardService extends InputMethodService {
         if (pendingVoice != null && voiceKey(tok)) return;
         if (tok.equals("VDISCARD")) { pendingVoice = null; updateVoice(true); return; }
         if (tok.equals("DIRSAVE")) { saveDirEntry(); return; }
-        if (tok.equals("TALLYSAVE")) { saveTallyEntry(); return; }
-        if (tok.equals("TALLYCLR")) { TallyList.clear(this); refreshTally(); return; }
+        if (tok.equals("CALCINS")) { insertCalcResult(); return; }
+        if (tallyMode && tok.startsWith("CALC")) {
+            String c = tok.substring(4);
+            if (c.length() == 1 && Character.isDigit(c.charAt(0))) calcDigit(c);
+            else switch (c) {
+                case "DOT": calcDot(); break;
+                case "BACK": calcBack(); break;
+                case "CLR": calcClear(); break;
+                case "SIGN": calcSign(); break;
+                case "PCT": calcPercent(); break;
+                case "ADD": calcOperator('+'); break;
+                case "SUB": calcOperator('-'); break;
+                case "MUL": calcOperator('\u00D7'); break;
+                case "DIV": calcOperator('\u00F7'); break;
+                case "EQ": calcEquals(); break;
+            }
+            return;
+        }
         if (dirMode && dirKey(tok)) return;
         if (vhistMode && vhistKey(tok)) return;
-        if (tallyMode && tallyKey(tok)) return;
+        if (tallyMode && !tok.equals("TALLY")) return;   // the calculator grid above already handled its own CALC* tokens
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
             case "MORE": toggleMore(); return;
@@ -1668,86 +1689,108 @@ public class KeyboardService extends InputMethodService {
         });
     }
 
-    /* ---------- tally / running-total calculator (enter a number, add it, see the grand total) ---------- */
+    /* ---------- calculator (phone-style: +, -, x, /, %, +/-, running chained result) ---------- */
+
+    private String calcDisplay = "0";     // the number currently being typed/shown
+    private Double calcAcc;               // the running result so far, or null if nothing pending
+    private Character calcOp;             // the operator waiting to be applied to calcAcc, or null
+    private boolean calcFresh = true;      // next digit starts a brand-new number instead of extending this one
 
     private void toggleTally() {
         tallyMode = !tallyMode;
-        tallyQuery = "";
+        calcDisplay = "0"; calcAcc = null; calcOp = null; calcFresh = true;
         if (tallyPanel != null) tallyPanel.setVisibility(tallyMode ? View.VISIBLE : View.GONE);
+        if (keysArea != null) keysArea.setVisibility(tallyMode ? View.GONE : View.VISIBLE);
         refreshTally();
     }
 
-    /** While the tally panel is open, only digits/decimal point go into its entry box - everything
-     *  else (incl. letters) is swallowed so a stray tap can't type into the real field underneath. */
-    private boolean tallyKey(String tok) {
-        switch (tok) {
-            case "BACK": if (!tallyQuery.isEmpty()) { tallyQuery = tallyQuery.substring(0, tallyQuery.length() - 1); refreshTally(); } return true;
-            case "SPACE": case "ENTER": return true;
-            case "-":
-                if (tallyQuery.isEmpty()) { tallyQuery = "-"; refreshTally(); }
-                return true;
-            case ".":
-                if (!tallyQuery.contains(".")) { tallyQuery += "."; refreshTally(); }
-                return true;
-            default:
-                if (tok.length() != 1) return false;   // let MORE/TALLY(close)/DIR/APPS/SHIFT/GLOBE/... fall through
-                if (Character.isDigit(tok.charAt(0))) { tallyQuery += tok; refreshTally(); }
-                return true;
+    private void calcDigit(String d) {
+        if (calcFresh) { calcDisplay = d; calcFresh = false; }
+        else if (calcDisplay.equals("0")) calcDisplay = d;
+        else if (calcDisplay.length() < 15) calcDisplay += d;
+        refreshTally();
+    }
+
+    private void calcDot() {
+        if (calcFresh) { calcDisplay = "0."; calcFresh = false; }
+        else if (!calcDisplay.contains(".")) calcDisplay += ".";
+        refreshTally();
+    }
+
+    private void calcBack() {
+        if (calcFresh) return;
+        calcDisplay = calcDisplay.length() > 1 ? calcDisplay.substring(0, calcDisplay.length() - 1) : "0";
+        refreshTally();
+    }
+
+    private void calcClear() {
+        calcDisplay = "0"; calcAcc = null; calcOp = null; calcFresh = true;
+        refreshTally();
+    }
+
+    private void calcSign() {
+        if (calcDisplay.equals("0")) return;
+        calcDisplay = calcDisplay.startsWith("-") ? calcDisplay.substring(1) : "-" + calcDisplay;
+        refreshTally();
+    }
+
+    private void calcPercent() {
+        double v = parseCalc(calcDisplay);
+        // 20% of whatever is already accumulated, same as a real calculator - plain 20% with nothing
+        // pending would otherwise always collapse to 0.2, which is rarely what "%" is pressed for.
+        v = calcAcc != null ? calcAcc * (v / 100.0) : v / 100.0;
+        calcDisplay = trimZeros(v);
+        refreshTally();
+    }
+
+    /** Applies whatever operator is still pending (if any) between calcAcc and the number just
+     *  typed, then arms the next operator - this is how +,-,x,/ chain without a full expression
+     *  parser: each operator press settles the previous one immediately, like a real calculator. */
+    private void calcOperator(char op) {
+        double cur = parseCalc(calcDisplay);
+        if (calcOp != null && !calcFresh) cur = applyOp(calcAcc, cur, calcOp);
+        else if (calcAcc != null && calcFresh) cur = calcAcc;    // pressing another operator before typing a number just swaps it
+        calcAcc = cur;
+        calcOp = op;
+        calcDisplay = trimZeros(cur);
+        calcFresh = true;
+        refreshTally();
+    }
+
+    private void calcEquals() {
+        double cur = parseCalc(calcDisplay);
+        if (calcOp != null) { cur = applyOp(calcAcc, cur, calcOp); calcAcc = null; calcOp = null; }
+        calcDisplay = trimZeros(cur);
+        calcFresh = true;
+        refreshTally();
+    }
+
+    private double applyOp(double a, double b, char op) {
+        switch (op) {
+            case '+': return a + b;
+            case '-': return a - b;
+            case '\u00D7': return a * b;
+            case '\u00F7': return b == 0 ? 0 : a / b;
+            default: return b;
         }
     }
 
-    private void saveTallyEntry() {
-        String v = tallyQuery.trim();
-        double amt;
-        try { amt = Double.parseDouble(v); } catch (Exception e) { toast("Type a number first"); return; }
-        if (amt == 0) { toast("Type a number first"); return; }
-        TallyList.add(this, v);
-        tallyQuery = "";
-        refreshTally();
+    private double parseCalc(String s) {
+        try { return Double.parseDouble(s); } catch (Exception e) { return 0; }
+    }
+
+    private void insertCalcResult() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        ic.commitText(calcDisplay, 1);
+        scheduleSuggest();
     }
 
     private void refreshTally() {
-        if (tallyList == null || tallyQueryView == null) return;
-        if (tallyQuery.isEmpty()) { tallyQueryView.setText("Type a number, then tap + Add"); tallyQueryView.setTextColor(0xFF8A90A0); }
-        else { tallyQueryView.setText(tallyQuery); tallyQueryView.setTextColor(Color.WHITE); }
+        if (tallyQueryView == null) return;
+        tallyQueryView.setText(calcDisplay);
+        tallyQueryView.setTextColor(Color.WHITE);
         if (tallyQueryScroll != null) tallyQueryScroll.post(() -> tallyQueryScroll.fullScroll(View.FOCUS_RIGHT));
-        tallyList.removeAllViews();
-        if (!tallyMode) return;
-        List<String> all = TallyList.load(this);
-        for (int i = 0; i < all.size(); i++) {
-            final int idx = i;
-            final String amt = all.get(i);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView info = new TextView(this);
-            info.setText(amt);
-            info.setSingleLine(true);
-            info.setTextColor(Color.WHITE);
-            info.setTextSize(15);
-            info.setPadding(dp(10), 0, dp(6), 0);
-            setBg(info, KEY);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-            row.addView(info, ilp);
-            TextView del = smallBtn("\u2715");
-            armDelete(del, () -> { TallyList.remove(this, idx); refreshTally(); });
-            row.addView(del);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
-            rlp.setMargins(dp(2), dp(2), dp(2), dp(2));
-            tallyList.addView(row, rlp);
-        }
-        if (all.isEmpty()) {
-            TextView none = new TextView(this);
-            none.setText("No entries yet.");
-            none.setTextColor(0xFF8A90A0);
-            none.setTextSize(13);
-            none.setPadding(dp(10), dp(6), dp(10), dp(6));
-            tallyList.addView(none);
-        }
-        if (tallyTotalView != null) {
-            double total = TallyList.total(all);
-            tallyTotalView.setText("Total: " + trimZeros(total) + "   (" + all.size() + ")");
-        }
     }
 
     /** Drops a trailing ".00" so whole-number totals don't show fake decimal precision. */
