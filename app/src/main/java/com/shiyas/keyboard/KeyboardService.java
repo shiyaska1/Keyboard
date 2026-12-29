@@ -839,7 +839,9 @@ public class KeyboardService extends InputMethodService {
         LinearLayout.LayoutParams tqlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3f);
         tqlp.setMargins(dp(2), dp(2), dp(2), dp(2));
         ttop.addView(tallyQueryScroll, tqlp);
-        ttop.addView(makeKey("CALCINS", "\u2398 Insert", 1.2f, true));   // commits the result into the real text box
+        ttop.addView(makeKey("CALCINS", "\u2398", 0.7f, true));   // commits the result into the real text box
+        ttop.addView(makeKey("CALCGPAY", "GPay", 0.9f, true));
+        ttop.addView(makeKey("CALCPPE", "Phe", 0.9f, true));
         ttop.addView(makeKey("TALLY", "\u2715", 0.6f, true));
         tallyPanel.addView(ttop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
         int ch = dp(land ? 32 : 40);
@@ -1163,6 +1165,8 @@ public class KeyboardService extends InputMethodService {
         if (tok.equals("VDISCARD")) { pendingVoice = null; updateVoice(true); return; }
         if (tok.equals("DIRSAVE")) { saveDirEntry(); return; }
         if (tok.equals("CALCINS")) { insertCalcResult(); return; }
+        if (tok.equals("CALCGPAY")) { launchPayApp("com.google.android.apps.nbu.paisa.user", "GPay"); return; }
+        if (tok.equals("CALCPPE")) { launchPayApp("com.phonepe.app", "PhonePe"); return; }
         if (tallyMode && tok.startsWith("CALC")) {
             String c = tok.substring(4);
             if (c.length() == 1 && Character.isDigit(c.charAt(0))) calcDigit(c);
@@ -1784,6 +1788,19 @@ public class KeyboardService extends InputMethodService {
         if (ic == null) return;
         ic.commitText(calcDisplay, 1);
         scheduleSuggest();
+    }
+
+    /** There is no contact/UPI-ID on hand here to build a "pay to X" deep link, so this copies the
+     *  amount and just opens the app's own home screen - the user picks who to pay there and pastes
+     *  the amount in when it asks. */
+    private void launchPayApp(String pkg, String label) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("amount", calcDisplay));
+        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) { toast(label + " is not installed"); return; }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { startActivity(i); toast("Copied " + calcDisplay + " - paste it in " + label); }
+        catch (Exception ex) { toast("Could not open " + label); }
     }
 
     private void refreshTally() {
