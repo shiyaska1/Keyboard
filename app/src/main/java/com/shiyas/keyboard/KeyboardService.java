@@ -484,7 +484,7 @@ public class KeyboardService extends InputMethodService {
         typedSinceSave = true;
         scheduleSuggest();
     }
-
+
     @Override
     @android.annotation.TargetApi(30)
     public InlineSuggestionsRequest onCreateInlineSuggestionsRequest(android.os.Bundle uiExtras) {
@@ -1565,9 +1565,15 @@ public class KeyboardService extends InputMethodService {
             setBg(info, KEY);
             LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, dp(36), 1f);
             row.addView(info, ilp);
+            TextView insert = smallBtn("\u2398");
             TextView call = smallBtn("\uD83D\uDCDE");
             TextView wa = smallBtn("\uD83D\uDCAC");
             TextView del = smallBtn("✕");
+            insert.setOnClickListener(v -> {
+                InputConnection ic = getCurrentInputConnection();
+                if (ic != null) ic.commitText(e[0] + ": " + e[1] + " ", 1);
+                scheduleSuggest();
+            });
             call.setOnClickListener(v -> {
                 Intent ci = new Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(e[1])));
                 ci.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1580,6 +1586,7 @@ public class KeyboardService extends InputMethodService {
                 try { startActivity(wi); } catch (Exception ex) { toast("WhatsApp not available"); }
             });
             armDelete(del, () -> { Directory.remove(this, idx); refreshDir(); });
+            row.addView(insert);
             row.addView(call);
             row.addView(wa);
             row.addView(del);
