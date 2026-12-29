@@ -1692,16 +1692,14 @@ public class KeyboardService extends InputMethodService {
      *  swallowed so a stray tap on the real keyboard underneath (hidden by the tabs/list above it)
      *  can't type into the real field. The Report tab has no draft at all, so it swallows every key. */
     private boolean acctKey(String tok) {
-        if (acctTab == 2) return true;
+        if (acctTab == 2) return tok.length() == 1 || tok.equals("BACK") || tok.equals("SPACE") || tok.equals("ENTER");
         switch (tok) {
             case "BACK": if (!acctQuery.isEmpty()) { acctQuery = acctQuery.substring(0, acctQuery.length() - 1); refreshAcct(); } return true;
             case "SPACE": acctQuery += " "; refreshAcct(); return true;
             case "ENTER": return true;
-            case ",": case ".":
-                acctQuery += tok; refreshAcct(); return true;
             default:
-                if (tok.length() == 1) { acctQuery += tok; refreshAcct(); }
-                return true;
+                if (tok.length() != 1) return false;   // not ours - let it fall through (e.g. "ACCT", the close button)
+                acctQuery += tok; refreshAcct(); return true;
         }
     }
 
