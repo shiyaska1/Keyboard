@@ -1126,7 +1126,7 @@ public class KeyboardService extends InputMethodService {
                 else if (snipMode) backQuery();
                 else if (dirMode) dirKey("BACK");
                 else if (vhistMode) vhistKey("BACK");
-                else if (tallyMode) tallyKey("BACK");
+                else if (tallyMode) calcBack();
                 else { backspace(getCurrentInputConnection()); scheduleSuggest(); }
                 ui.postDelayed(this, 55);
             }
