@@ -1251,6 +1251,9 @@ public class KeyboardService extends InputMethodService {
                 return;
             }
             case "HWRITE": {
+                imageTarget = editor == null ? null : editor.packageName;
+                pendingImage = null;
+                pendingText = null;
                 Intent hi = new Intent(this, HandwriteActivity.class);
                 hi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(hi);
@@ -2310,12 +2313,23 @@ public class KeyboardService extends InputMethodService {
         android.net.Uri uri = pendingImage;
         String text = pendingText;
         if (uri == null && text == null) return;
-        if (System.currentTimeMillis() > pendingImageUntil) { pendingImage = null; pendingText = null; return; }
         EditorInfo ei = getCurrentInputEditorInfo();
         InputConnection ic = getCurrentInputConnection();
+        boolean expired = System.currentTimeMillis() > pendingImageUntil;
         // Not back in the original app's text field yet: onStartInput calls this again when it is.
-        if (ic == null || ei == null || ei.inputType == InputType.TYPE_NULL
-                || (imageTarget != null && !imageTarget.equals(ei.packageName))) return;
+        boolean ready = !expired && ic != null && ei != null && ei.inputType != InputType.TYPE_NULL
+                && (imageTarget == null || imageTarget.equals(ei.packageName));
+        if (!ready) {
+            if (!expired) return;    // still waiting - onStartInput will call this again when the field is back
+            pendingImage = null;
+            pendingText = null;
+            if (text != null) {     // never silently drop typed text - at worst, hand it over via the clipboard
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("text", text));
+                toast("Could not reach the text box - copied instead");
+            }
+            return;
+        }
         pendingImage = null;
         pendingText = null;
         if (text != null) commitLong(text);
