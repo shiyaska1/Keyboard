@@ -70,8 +70,14 @@ public class KeyboardService extends InputMethodService {
     private HorizontalScrollView dirQueryScroll;
     private boolean dirMode;
     private String dirQuery = "";
-    private LinearLayout appsPanel, appsList;
-    private boolean appsMode;
+    private LinearLayout acctPanel, acctList;
+    private TextView acctQueryView, acctBalanceView, acctTabPay, acctTabRcpt, acctTabReport, acctModeCash, acctModeGpay;
+    private HorizontalScrollView acctQueryScroll;
+    private boolean acctMode;
+    private int acctTab;            // 0 = Payment, 1 = Receipt, 2 = Report
+    private String acctQuery = "";
+    private String acctModeSel = "Cash";
+    private int acctEditIndex = -1; // -1 = a new voucher; else the index (in Accounts.load's order) being corrected
     private LinearLayout vhistPanel, vhistList;
     private TextView vhistQueryView;
     private HorizontalScrollView vhistQueryScroll;
@@ -543,7 +549,7 @@ public class KeyboardService extends InputMethodService {
     }
 
     private boolean typingInField() {
-        return pendingVoice == null && !snipMode && !dirMode && !vhistMode && !tallyMode && !appsMode;
+        return pendingVoice == null && !snipMode && !dirMode && !vhistMode && !tallyMode && !acctMode;
     }
 
     private void scheduleSuggest() {
@@ -695,7 +701,7 @@ public class KeyboardService extends InputMethodService {
         addOverflow(moreRow, "VHIST", "\uD83D\uDCC2");
         addOverflow(moreRow, "SNIP", "\uD83D\uDCDD");
         addOverflow(moreRow, "DIR", "\uD83D\uDCD1");
-        addOverflow(moreRow, "APPS", "\u2b50");
+        addOverflow(moreRow, "ACCT", "\uD83D\uDCB0");
         addOverflow(moreRow, "TALLY", "\uD83E\uDDEE");
         camKey = overflowKey(moreRow, "CAM", "\uD83D\uDCF7");
         if (vrecording) setBg(camKey, REC);
@@ -798,28 +804,58 @@ public class KeyboardService extends InputMethodService {
         root.addView(dirPanel);
         refreshDir();
 
-        appsPanel = new LinearLayout(this);
-        appsPanel.setOrientation(LinearLayout.VERTICAL);
-        appsPanel.setVisibility(appsMode ? View.VISIBLE : View.GONE);
-        LinearLayout atop = new LinearLayout(this);
-        atop.setOrientation(LinearLayout.HORIZONTAL);
-        TextView atitle = new TextView(this);
-        atitle.setText("Quick Links");
-        atitle.setTextColor(Color.WHITE);
-        atitle.setTextSize(13);
-        atitle.setGravity(Gravity.CENTER_VERTICAL);
-        atitle.setPadding(dp(10), 0, dp(10), 0);
-        LinearLayout.LayoutParams atlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-        atop.addView(atitle, atlp);
-        atop.addView(makeKey("APPS", "\u2715", 0.6f, true));
-        appsPanel.addView(atop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
+        acctPanel = new LinearLayout(this);
+        acctPanel.setOrientation(LinearLayout.VERTICAL);
+        acctPanel.setVisibility(acctMode ? View.VISIBLE : View.GONE);
+
+        LinearLayout atabs = new LinearLayout(this);
+        atabs.setOrientation(LinearLayout.HORIZONTAL);
+        acctTabPay = makeKey("ACCTTAB0", "Payment", 1f, true);
+        acctTabRcpt = makeKey("ACCTTAB1", "Receipt", 1f, true);
+        acctTabReport = makeKey("ACCTTAB2", "Report", 1f, true);
+        atabs.addView(acctTabPay);
+        atabs.addView(acctTabRcpt);
+        atabs.addView(acctTabReport);
+        atabs.addView(makeKey("ACCT", "\u2715", 0.6f, true));
+        acctPanel.addView(atabs, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
+
+        LinearLayout aentry = new LinearLayout(this);
+        aentry.setOrientation(LinearLayout.HORIZONTAL);
+        acctQueryScroll = new HorizontalScrollView(this);
+        acctQueryScroll.setHorizontalScrollBarEnabled(false);
+        setBg(acctQueryScroll, 0xFF101217);
+        acctQueryView = new TextView(this);
+        acctQueryView.setTextSize(15);
+        acctQueryView.setGravity(Gravity.CENTER_VERTICAL);
+        acctQueryView.setPadding(dp(10), 0, dp(10), 0);
+        acctQueryView.setSingleLine(true);
+        acctQueryScroll.addView(acctQueryView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams aqlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3f);
+        aqlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        aentry.addView(acctQueryScroll, aqlp);
+        acctModeCash = makeKey("ACCTCASH", "Cash", 0.8f, true);
+        acctModeGpay = makeKey("ACCTGPAY", "GPay", 0.8f, true);
+        aentry.addView(acctModeCash);
+        aentry.addView(acctModeGpay);
+        aentry.addView(makeKey("ACCTSAVE", "+ Add", 1f, true));
+        acctPanel.addView(aentry, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 34 : 40)));
+
+        acctBalanceView = new TextView(this);
+        acctBalanceView.setTextColor(Color.WHITE);
+        acctBalanceView.setTextSize(14);
+        acctBalanceView.setPadding(dp(10), 0, dp(10), 0);
+        acctBalanceView.setGravity(Gravity.CENTER_VERTICAL);
+        setBg(acctBalanceView, SPECIAL);
+        acctPanel.addView(acctBalanceView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)));
+
         ScrollView asv = new ScrollView(this);
-        appsList = new LinearLayout(this);
-        appsList.setOrientation(LinearLayout.VERTICAL);
-        asv.addView(appsList);
-        appsPanel.addView(asv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 100)));
-        root.addView(appsPanel);
-        refreshApps();
+        acctList = new LinearLayout(this);
+        acctList.setOrientation(LinearLayout.VERTICAL);
+        asv.addView(acctList);
+        acctPanel.addView(asv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 56 : 92)));
+        root.addView(acctPanel);
+        refreshAcct();
 
         tallyPanel = new LinearLayout(this);
         tallyPanel.setOrientation(LinearLayout.VERTICAL);
@@ -1129,6 +1165,7 @@ public class KeyboardService extends InputMethodService {
                 else if (dirMode) dirKey("BACK");
                 else if (vhistMode) vhistKey("BACK");
                 else if (tallyMode) calcBack();
+                else if (acctMode) acctKey("BACK");
                 else { backspace(getCurrentInputConnection()); scheduleSuggest(); }
                 ui.postDelayed(this, 55);
             }
@@ -1184,9 +1221,14 @@ public class KeyboardService extends InputMethodService {
             }
             return;
         }
+        if (tok.startsWith("ACCTTAB")) { acctTab = tok.charAt(7) - '0'; acctEditIndex = -1; acctQuery = ""; refreshAcct(); return; }
+        if (tok.equals("ACCTCASH")) { acctModeSel = "Cash"; refreshAcct(); return; }
+        if (tok.equals("ACCTGPAY")) { acctModeSel = "GPay"; refreshAcct(); return; }
+        if (tok.equals("ACCTSAVE")) { saveAcctEntry(); return; }
         if (dirMode && dirKey(tok)) return;
         if (vhistMode && vhistKey(tok)) return;
         if (tallyMode && !tok.equals("TALLY")) return;   // the calculator grid above already handled its own CALC* tokens
+        if (acctMode && acctKey(tok)) return;
         if (snipMode && snipKey(tok)) return;
         switch (tok) {
             case "MORE": toggleMore(); return;
@@ -1196,7 +1238,7 @@ public class KeyboardService extends InputMethodService {
             case "PREVTOG": togglePreview(); return;
             case "VHIST": toggleVhist(); return;
             case "DIR": toggleDir(); return;
-            case "APPS": toggleApps(); return;
+            case "ACCT": toggleAcct(); return;
             case "TALLY": toggleTally(); return;
             case "DRAW": {
                 imageTarget = editor == null ? null : editor.packageName;
@@ -1630,52 +1672,144 @@ public class KeyboardService extends InputMethodService {
         }
     }
 
-    /* ---------- quick-link apps ---------- */
+    /* ---------- simple accounts: Payment / Receipt vouchers + a month report ---------- */
 
-    private void toggleApps() {
-        appsMode = !appsMode;
-        if (appsPanel != null) appsPanel.setVisibility(appsMode ? View.VISIBLE : View.GONE);
-        refreshApps();
+    private void toggleAcct() {
+        acctMode = !acctMode;
+        acctQuery = ""; acctEditIndex = -1;
+        if (acctPanel != null) acctPanel.setVisibility(acctMode ? View.VISIBLE : View.GONE);
+        refreshAcct();
     }
 
-    private void refreshApps() {
-        if (appsList == null) return;
-        appsList.removeAllViews();
-        if (!appsMode) return;
-        String saved = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("quickApps", "");
-        android.content.pm.PackageManager pm = getPackageManager();
-        boolean any = false;
-        for (String p : saved.split(",")) {
-            final String pkg = p.trim();
-            if (pkg.isEmpty()) continue;
-            String label;
-            try { label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString(); } catch (Exception e) { continue; }
-            any = true;
-            TextView row = new TextView(this);
-            row.setText("\u2b50  " + label);
-            row.setSingleLine(true);
-            row.setTextColor(Color.WHITE);
-            row.setTextSize(15);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), 0, dp(10), 0);
-            setBg(row, KEY);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
-            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
-            row.setOnClickListener(v -> {
-                Intent li = pm.getLaunchIntentForPackage(pkg);
-                if (li != null) { li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(li); }
-                else toast("That app is not installed anymore");
-            });
-            appsList.addView(row, lp);
+    /** Only digits/comma/decimal point go into the reason-and-amount draft; everything else is
+     *  swallowed so a stray tap on the real keyboard underneath (hidden by the tabs/list above it)
+     *  can't type into the real field. The Report tab has no draft at all, so it swallows every key. */
+    private boolean acctKey(String tok) {
+        if (acctTab == 2) return true;
+        switch (tok) {
+            case "BACK": if (!acctQuery.isEmpty()) { acctQuery = acctQuery.substring(0, acctQuery.length() - 1); refreshAcct(); } return true;
+            case "SPACE": acctQuery += " "; refreshAcct(); return true;
+            case "ENTER": return true;
+            case ",": case ".":
+                acctQuery += tok; refreshAcct(); return true;
+            default:
+                if (tok.length() == 1) { acctQuery += tok; refreshAcct(); }
+                return true;
         }
-        if (!any) {
-            TextView none = new TextView(this);
-            none.setText("No quick-link apps chosen yet. Pick them in the keyboard app.");
-            none.setTextColor(0xFF8A90A0);
-            none.setTextSize(13);
-            none.setPadding(dp(10), dp(6), dp(10), dp(6));
-            appsList.addView(none);
+    }
+
+    private void saveAcctEntry() {
+        int comma = acctQuery.indexOf(',');
+        if (comma < 0) { toast("Type: Reason, Amount"); return; }
+        String reason = acctQuery.substring(0, comma).trim();
+        double amt;
+        try { amt = Double.parseDouble(acctQuery.substring(comma + 1).trim()); } catch (Exception e) { toast("Amount is not a number"); return; }
+        if (reason.isEmpty() || amt == 0) { toast("Type: Reason, Amount"); return; }
+        Accounts.Entry e = new Accounts.Entry();
+        e.receipt = acctTab == 1;
+        e.reason = reason;
+        e.amount = amt;
+        e.mode = acctModeSel;
+        if (acctEditIndex >= 0) {
+            e.time = Accounts.load(this).get(acctEditIndex).time;   // an edit keeps its original date
+            Accounts.update(this, acctEditIndex, e);
+        } else {
+            e.time = System.currentTimeMillis();
+            Accounts.add(this, e);
         }
+        acctQuery = ""; acctEditIndex = -1;
+        refreshAcct();
+    }
+
+    private void editAcctEntry(int index, Accounts.Entry e) {
+        acctTab = e.receipt ? 1 : 0;
+        acctQuery = e.reason + ", " + trimZeros(e.amount);
+        acctModeSel = e.mode;
+        acctEditIndex = index;
+        refreshAcct();
+    }
+
+    private void refreshAcct() {
+        if (acctList == null) return;
+        boolean form = acctTab != 2;
+        if (acctTabPay != null) {
+            setBg(acctTabPay, acctTab == 0 ? ACCENT : SPECIAL);
+            setBg(acctTabRcpt, acctTab == 1 ? ACCENT : SPECIAL);
+            setBg(acctTabReport, acctTab == 2 ? ACCENT : SPECIAL);
+            setBg(acctModeCash, acctModeSel.equals("Cash") ? ACCENT : SPECIAL);
+            setBg(acctModeGpay, acctModeSel.equals("GPay") ? ACCENT : SPECIAL);
+        }
+        if (acctQueryView != null) {
+            ((View) acctQueryScroll.getParent()).setVisibility(form ? View.VISIBLE : View.GONE);
+            if (acctQuery.isEmpty()) { acctQueryView.setText("Reason, Amount"); acctQueryView.setTextColor(0xFF8A90A0); }
+            else { acctQueryView.setText(acctQuery); acctQueryView.setTextColor(Color.WHITE); }
+            acctQueryScroll.post(() -> acctQueryScroll.fullScroll(View.FOCUS_RIGHT));
+        }
+        acctBalanceView.setVisibility(acctTab == 2 ? View.VISIBLE : View.GONE);
+        acctList.removeAllViews();
+        if (!acctMode) return;
+        List<Accounts.Entry> all = Accounts.load(this);
+        if (acctTab == 2) { renderAcctReport(all); return; }
+        boolean wantReceipt = acctTab == 1;
+        for (int i = all.size() - 1; i >= 0; i--) {
+            Accounts.Entry e = all.get(i);
+            if (e.receipt != wantReceipt) continue;
+            addAcctRow(i, e, false);
+        }
+        if (acctList.getChildCount() == 0) addAcctPlaceholder("No " + (wantReceipt ? "receipts" : "payments") + " yet.");
+    }
+
+    private void renderAcctReport(List<Accounts.Entry> all) {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.DAY_OF_MONTH, 1);
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0); cal.set(java.util.Calendar.MINUTE, 0);
+        cal.set(java.util.Calendar.SECOND, 0); cal.set(java.util.Calendar.MILLISECOND, 0);
+        long monthStart = cal.getTimeInMillis();
+        double opening = Accounts.balanceBefore(all, monthStart);
+        double closing = opening;
+        int shown = 0;
+        for (int i = 0; i < all.size(); i++) {
+            Accounts.Entry e = all.get(i);
+            if (e.time < monthStart) continue;
+            closing += e.receipt ? e.amount : -e.amount;
+            addAcctRow(i, e, true);
+            shown++;
+        }
+        if (shown == 0) addAcctPlaceholder("No entries this month.");
+        acctBalanceView.setText("Opening: " + trimZeros(opening) + "    Closing: " + trimZeros(closing));
+    }
+
+    private void addAcctRow(int index, Accounts.Entry e, boolean withType) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView info = new TextView(this);
+        String sign = e.receipt ? "+" : "-";
+        info.setText((withType ? (e.receipt ? "Rcpt " : "Pay ") : "") + e.reason + "  " + sign + trimZeros(e.amount) + " (" + e.mode + ")");
+        info.setSingleLine(true);
+        info.setTextColor(e.receipt ? 0xFF3DDC84 : 0xFFFF6B6B);
+        info.setTextSize(14);
+        info.setPadding(dp(10), 0, dp(6), 0);
+        setBg(info, KEY);
+        row.addView(info, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        TextView edit = smallBtn("\u270E");
+        edit.setOnClickListener(v -> editAcctEntry(index, e));
+        TextView del = smallBtn("\u2715");
+        armDelete(del, () -> { Accounts.remove(this, index); refreshAcct(); });
+        row.addView(edit);
+        row.addView(del);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
+        rlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        acctList.addView(row, rlp);
+    }
+
+    private void addAcctPlaceholder(String msg) {
+        TextView none = new TextView(this);
+        none.setText(msg);
+        none.setTextColor(0xFF8A90A0);
+        none.setTextSize(13);
+        none.setPadding(dp(10), dp(6), dp(10), dp(6));
+        acctList.addView(none);
     }
 
     /** First tap arms a "Sure?" confirm instead of deleting right away; a second tap within the
