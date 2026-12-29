@@ -12,7 +12,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.text.InputType;
+import android.webkit.MimeTypeMap;
 import android.widget.EditText;
 import android.widget.Toast;
 
@@ -37,13 +39,21 @@ public class OcrActivity extends Activity {
         super.onCreate(savedInstanceState);
         Intent in = getIntent();
         if (in != null && Intent.ACTION_SEND.equals(in.getAction())) {
-            // Launched from another app's Share sheet (Gallery/Files/WhatsApp...) - the image is
-            // already picked, so skip straight to recognizing it instead of asking camera-or-gallery.
+            // Launched from another app's Share sheet (Gallery/Files/WhatsApp...). An image goes to
+            // the paint screen so it can be marked up and uploaded by hand; anything else (a
+            // WhatsApp document, a PDF...) is not something to draw on, so it is uploaded straight
+            // away with no screen shown at all.
             Uri shared = in.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (shared == null) { Toast.makeText(this, "No image received", Toast.LENGTH_SHORT).show(); finish(); return; }
-            Bitmap bmp = decodeDownsampled(shared);
-            if (bmp == null) { Toast.makeText(this, "Could not open that image", Toast.LENGTH_SHORT).show(); finish(); return; }
-            recognize(bmp);
+            if (shared == null) { Toast.makeText(this, "Nothing received", Toast.LENGTH_SHORT).show(); finish(); return; }
+            String mime = in.getType();
+            if (mime != null && mime.startsWith("image/")) {
+                Intent d = new Intent(this, DrawActivity.class);
+                d.putExtra(DrawActivity.EXTRA_PHOTO_URI, shared);
+                startActivity(d);
+                finish();
+                return;
+            }
+            uploadShared(shared, mime);
             return;
         }
         new AlertDialog.Builder(this)
@@ -153,6 +163,77 @@ public class OcrActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", (d, w) -> finish())
                 .show();
+    }
+
+    private static final long NAME_RESET_MS = 60000;      // a share within this long after the last one gets name "2" instead of "1"
+    private static final String KEY_LAST_SHARE_UPLOAD = "lastShareUploadTime";
+
+    /** Uploads whatever was shared as-is (no screen, no editing) and types the link into the
+     *  keyboard. The server keeps only one file at a time per name, so a second share arriving
+     *  within a minute of the first is named "2.ext" instead of overwriting "1.ext" before the
+     *  first link has likely even been used; after that gap it goes back to "1.ext". */
+    private void uploadShared(Uri uri, String mime) {
+        android.content.SharedPreferences p = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        String url = p.getString(Uploader.KEY_URL, Uploader.DEFAULT_URL), key = p.getString(Uploader.KEY_KEY, "");
+        if (url.isEmpty() || key.isEmpty()) {
+            Toast.makeText(this, "Enter the upload URL and key in the keyboard app first", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long last = p.getLong(KEY_LAST_SHARE_UPLOAD, 0);
+        String slot = (now - last) < NAME_RESET_MS ? "2" : "1";
+        p.edit().putLong(KEY_LAST_SHARE_UPLOAD, now).apply();
+        String name = slot + "." + extensionFor(uri, mime);
+        Toast.makeText(this, "Uploading...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            byte[] data;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException("could not open the shared file");
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                data = out.toByteArray();
+            } catch (IOException e) {
+                runOnUiThread(() -> { Toast.makeText(this, "Could not read that file", Toast.LENGTH_LONG).show(); finish(); });
+                return;
+            }
+            String link = null, error = null;
+            try {
+                link = Uploader.upload(url, key, name, data);
+            } catch (Exception e) {
+                error = e.getMessage();
+            }
+            final String done = link, failed = error;
+            runOnUiThread(() -> {
+                if (done == null) {
+                    Toast.makeText(this, "Upload failed: " + failed, Toast.LENGTH_LONG).show();
+                } else if (!KeyboardService.deliverText(done)) {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("link", done));
+                    Toast.makeText(this, "Uploaded - link copied", Toast.LENGTH_LONG).show();
+                }
+                finish();
+            });
+        }).start();
+    }
+
+    /** The real file name (if the content provider offers one) wins over guessing from the mime
+     *  type, since "document" mime types are often generic (application/octet-stream). */
+    private String extensionFor(Uri uri, String mime) {
+        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (i >= 0) {
+                    String dn = c.getString(i);
+                    int dot = dn == null ? -1 : dn.lastIndexOf('.');
+                    if (dot > 0 && dot < dn.length() - 1) return dn.substring(dot + 1).toLowerCase();
+                }
+            }
+        } catch (Exception ignored) { }
+        String ext = mime == null ? null : MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+        return ext != null ? ext : "bin";
     }
 
     /** Keeps memory use sane for a camera-resolution photo; OCR needs no more than this. */

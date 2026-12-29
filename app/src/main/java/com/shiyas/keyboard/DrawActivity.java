@@ -31,6 +31,7 @@ import java.io.OutputStream;
  *  (e.g. a WhatsApp chat box) - inserts it there directly. "Photo" loads a gallery picture to mark. */
 public class DrawActivity extends Activity {
     private static final int REQ_PHOTO = 601;
+    static final String EXTRA_PHOTO_URI = "photoUri";    // a picture shared in from another app (e.g. WhatsApp)
     private DrawView canvas;
 
     @Override
@@ -63,6 +64,25 @@ public class DrawActivity extends Activity {
         root.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
 
         setContentView(root);
+
+        Uri shared = getIntent() != null ? getIntent().getParcelableExtra(EXTRA_PHOTO_URI) : null;
+        if (shared != null) loadSharedPhoto(shared);
+    }
+
+    /** A photo shared in from another app (e.g. WhatsApp) - same decode path as picking one from
+     *  the gallery, just already handed to us instead of asked for. */
+    private void loadSharedPhoto(Uri uri) {
+        String mime = getContentResolver().getType(uri);
+        new Thread(() -> {
+            Bitmap b = loadPhoto(uri);
+            runOnUiThread(() -> {
+                if (b == null) Toast.makeText(this, "Could not open that image", Toast.LENGTH_SHORT).show();
+                else {
+                    canvas.setPhoto(b);
+                    photoIsJpeg = "image/jpeg".equals(mime);
+                }
+            });
+        }).start();
     }
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }

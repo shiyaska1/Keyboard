@@ -14,6 +14,11 @@
             <action android:name="android.intent.action.GET_CONTENT" />
             <data android:mimeType="image/*" />
         </intent>
+        <!-- Without naming these, getLaunchIntentForPackage() for them silently returns null on
+             Android 11+ (package visibility), so the calculator's GPay/PhonePe buttons would look
+             installed-but-broken instead of actually opening the app. -->
+        <package android:name="com.google.android.apps.nbu.paisa.user" />
+        <package android:name="com.phonepe.app" />
     </queries>
 
     <application
@@ -58,11 +63,14 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
-            <!-- Lets "Share" from Gallery/Files/WhatsApp etc. send a photo straight here for OCR. -->
+            <!-- Lets "Share" from Gallery/Files/WhatsApp etc. send anything here: an image opens the
+                 paint screen to mark up and upload by hand, anything else (a document) uploads on
+                 its own with no screen shown. The manual "Read text from..." OCR dialog (below,
+                 launched from inside the app, not via Share) is unaffected. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
 
