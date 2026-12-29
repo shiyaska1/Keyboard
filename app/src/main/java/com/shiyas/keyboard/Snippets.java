@@ -31,6 +31,7 @@ final class Snippets {
 
     static final class Item {
         String id = newId(), title = "", content = "";
+        String location = "";     // "lat,lng", or empty if none attached
         final List<Att> files = new ArrayList<>();
     }
 
@@ -58,6 +59,7 @@ final class Snippets {
                 if (validId(o.optString("id"))) it.id = o.optString("id"); else upgraded = true;
                 it.title = o.optString("t");
                 it.content = o.optString("c");
+                it.location = o.optString("loc");
                 JSONArray f = o.optJSONArray("f");
                 for (int j = 0; f != null && j < f.length(); j++) {
                     JSONObject x = f.getJSONObject(j);
@@ -83,7 +85,7 @@ final class Snippets {
                 JSONArray f = new JSONArray();
                 for (Att x : s.files)
                     f.put(new JSONObject().put("id", x.id).put("n", x.name).put("m", x.mime).put("u", x.link));
-                a.put(new JSONObject().put("id", s.id).put("t", s.title).put("c", s.content).put("f", f));
+                a.put(new JSONObject().put("id", s.id).put("t", s.title).put("c", s.content).put("loc", s.location).put("f", f));
             }
         } catch (Exception ignored) { }
         c.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).edit().putString(KEY, a.toString()).apply();
