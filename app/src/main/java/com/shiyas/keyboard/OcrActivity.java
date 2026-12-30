@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -19,7 +20,6 @@ import android.widget.EditText;
 import android.widget.Toast;
 
 import com.google.mlkit.vision.common.InputImage;
-import com.google.mlkit.vision.text.Text;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
@@ -33,11 +33,15 @@ import java.io.InputStream;
 public class OcrActivity extends Activity {
     private static final int REQ_PICK = 501;
     private static final int REQ_CAM = 502;
+    private static final int REQ_SCREEN = 503;
+    static final String EXTRA_RESULT_TEXT = "resultText";   // ScreenCaptureService re-opens this activity with the text already read
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Intent in = getIntent();
+        String already = in == null ? null : in.getStringExtra(EXTRA_RESULT_TEXT);
+        if (already != null) { showResult(already); return; }
         if (in != null && Intent.ACTION_SEND.equals(in.getAction())) {
             // Launched from another app's Share sheet (Gallery/Files/WhatsApp...). An image goes to
             // the paint screen so it can be marked up and uploaded by hand; anything else (a
@@ -58,11 +62,25 @@ public class OcrActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("Read text from...")
-                .setItems(new CharSequence[]{"Scanner (camera)", "Gallery"}, (d, which) -> {
-                    if (which == 0) openCamera(); else openGallery();
+                .setItems(new CharSequence[]{"Scanner (camera)", "Gallery", "Screen (behind the keyboard)"}, (d, which) -> {
+                    if (which == 0) openCamera(); else if (which == 1) openGallery(); else openScreenCapture();
                 })
                 .setOnCancelListener(d -> finish())
                 .show();
+    }
+
+    /** The actual capture happens in ScreenCaptureService, not here - a MediaProjection has to live
+     *  in a foreground service, and this activity needs to finish() (so its own window stops covering
+     *  the real screen) before the frame that matters can be grabbed. */
+    private void openScreenCapture() {
+        MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        if (mpm == null) { Toast.makeText(this, "Screen capture is not available", Toast.LENGTH_SHORT).show(); finish(); return; }
+        try {
+            startActivityForResult(mpm.createScreenCaptureIntent(), REQ_SCREEN);
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not request screen capture", Toast.LENGTH_SHORT).show();
+            finish();
+        }
     }
 
     private void openGallery() {
@@ -96,6 +114,19 @@ public class OcrActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SCREEN) {
+            if (resultCode != RESULT_OK || data == null) {
+                Toast.makeText(this, "Screen capture was not granted", Toast.LENGTH_SHORT).show();
+                finish();
+                return;
+            }
+            Intent svc = new Intent(this, ScreenCaptureService.class);
+            svc.putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode);
+            svc.putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc); else startService(svc);
+            finish();   // get our own window out of the way so the service captures the real screen, not this dialog
+            return;
+        }
         if (resultCode != RESULT_OK || data == null) { finish(); return; }
         if (requestCode == REQ_PICK) {
             if (data.getData() == null) { finish(); return; }
@@ -124,17 +155,16 @@ public class OcrActivity extends Activity {
         TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         InputImage image = InputImage.fromBitmap(bmp, 0);
         recognizer.process(image)
-                .addOnSuccessListener(this::showResult)
+                .addOnSuccessListener(result -> showResult(result.getText()))
                 .addOnFailureListener(e -> {
                     Toast.makeText(this, "Could not read text from the image", Toast.LENGTH_SHORT).show();
                     finish();
                 });
     }
 
-    private void showResult(Text result) {
-        String text = result.getText();
+    private void showResult(String text) {
         if (text == null || text.trim().isEmpty()) {
-            Toast.makeText(this, "No text found in that image", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "No text found", Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
