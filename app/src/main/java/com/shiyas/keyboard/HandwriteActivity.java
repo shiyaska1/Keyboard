@@ -9,9 +9,11 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -35,7 +37,8 @@ import java.util.List;
  *  one ("New page") and every page's text is joined when the final result is inserted or copied. */
 public class HandwriteActivity extends Activity {
     private InkView canvas;
-    private TextView previewText, pageLabel;
+    private EditText previewText;
+    private TextView pageLabel;
     private LinearLayout candidatesRow;
     private DigitalInkRecognizer recognizer;
     private boolean modelReady;
@@ -64,11 +67,14 @@ public class HandwriteActivity extends Activity {
         root.addView(top, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
         setBg(top, 0xFF1B1D22);
 
-        previewText = new TextView(this);
+        previewText = new EditText(this);
+        previewText.setHint("Write below - the reading appears here. Tap to fix a spelling mistake.");
         previewText.setTextColor(Color.BLACK);
         previewText.setTextSize(18);
         previewText.setPadding(dp(10), dp(6), dp(10), dp(6));
         previewText.setMinHeight(dp(36));
+        previewText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         root.addView(previewText, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         HorizontalScrollView candScroll = new HorizontalScrollView(this);
@@ -116,6 +122,7 @@ public class HandwriteActivity extends Activity {
      *  a misread letter is often fixed by picking what ML Kit read second-best rather than redrawing. */
     private void recognizeNow() {
         if (recognizer == null || !modelReady) return;
+        if (previewText.hasFocus()) return;   // the user is correcting a spelling mistake by hand - don't overwrite it
         Ink ink = canvas.toInk();
         if (ink.getStrokes().isEmpty()) { setPreview(""); return; }
         recognizer.recognize(ink)
@@ -263,6 +270,7 @@ public class HandwriteActivity extends Activity {
             long t = System.currentTimeMillis() - startTime;
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    previewText.clearFocus();   // writing more resumes the live reading, overwriting any typed fix
                     redoPaths.clear(); redoStrokes.clear();   // a new stroke abandons any redo history
                     currentPath = new Path();
                     currentPath.moveTo(x, y);
