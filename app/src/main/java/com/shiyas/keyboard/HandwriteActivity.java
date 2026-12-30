@@ -38,12 +38,14 @@ import java.util.List;
 public class HandwriteActivity extends Activity {
     private InkView canvas;
     private EditText previewText;
-    private TextView pageLabel;
+    private TextView pageLabel, numbersBtn;
     private LinearLayout candidatesRow;
-    private DigitalInkRecognizer recognizer;
-    private boolean modelReady;
+    private DigitalInkRecognizer textRecognizer, digitRecognizer;
+    private boolean textReady, digitReady, digitFailed;
+    private boolean numbersMode;        // true while the "123" toggle is on: strokes are read as digits, not letters
     private final List<String> pageTexts = new ArrayList<>();   // finished pages, oldest first
     private int pageNum = 1;
+    private boolean suppressNextAuto;   // true right after a suggestion chip or Paste is appended by hand
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -91,38 +93,75 @@ public class HandwriteActivity extends Activity {
         bottom.addView(barBtn("Undo", v -> canvas.undo()));
         bottom.addView(barBtn("Redo", v -> canvas.redo()));
         bottom.addView(barBtn("Clear page", v -> canvas.clearAll()));
+        bottom.addView(barBtn("Paste", v -> pasteFromClipboard()));
+        numbersBtn = barBtn("123", v -> toggleNumbersMode());
+        bottom.addView(numbersBtn);
         root.addView(bottom, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
 
         setContentView(root);
-        setUpRecognizer();
+        setUpRecognizer("en-US", false);
+        setUpRecognizer("zxx-Zxxx-x-digits", true);
     }
 
-    private void setUpRecognizer() {
+    private void setUpRecognizer(String languageTag, boolean forDigits) {
         DigitalInkRecognitionModelIdentifier id;
         try {
-            id = DigitalInkRecognitionModelIdentifier.fromLanguageTag("en-US");
+            id = DigitalInkRecognitionModelIdentifier.fromLanguageTag(languageTag);
         } catch (Exception e) {
-            toast("Handwriting recognition is not available");
+            if (forDigits) digitFailed = true; else toast("Handwriting recognition is not available");
             return;
         }
-        if (id == null) { toast("Handwriting recognition is not available"); return; }
+        if (id == null) {
+            if (forDigits) digitFailed = true; else toast("Handwriting recognition is not available");
+            return;
+        }
         DigitalInkRecognitionModel model = DigitalInkRecognitionModel.builder(id).build();
         RemoteModelManager mm = RemoteModelManager.getInstance();
-        recognizer = DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(model).build());
+        DigitalInkRecognizer r = DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(model).build());
+        if (forDigits) digitRecognizer = r; else textRecognizer = r;
         mm.isModelDownloaded(model).addOnSuccessListener(downloaded -> {
-            if (downloaded) { modelReady = true; return; }
-            toast("Downloading handwriting model (once)...");
+            if (downloaded) { setReady(forDigits); return; }
+            if (!forDigits) toast("Downloading handwriting model (once)...");
             mm.download(model, new DownloadConditions.Builder().build())
-                    .addOnSuccessListener(x -> { modelReady = true; toast("Ready - start writing"); })
-                    .addOnFailureListener(e -> toast("Could not download the handwriting model: " + e.getMessage()));
-        }).addOnFailureListener(e -> toast("Handwriting model check failed: " + e.getMessage()));
+                    .addOnSuccessListener(x -> { setReady(forDigits); if (!forDigits) toast("Ready - start writing"); })
+                    .addOnFailureListener(e -> {
+                        if (forDigits) digitFailed = true;
+                        else toast("Could not download the handwriting model: " + e.getMessage());
+                    });
+        }).addOnFailureListener(e -> {
+            if (forDigits) digitFailed = true;
+            else toast("Handwriting model check failed: " + e.getMessage());
+        });
+    }
+
+    private void setReady(boolean forDigits) { if (forDigits) digitReady = true; else textReady = true; }
+
+    private void toggleNumbersMode() {
+        if (!numbersMode && digitFailed) { toast("Numbers mode is not available on this device"); return; }
+        numbersMode = !numbersMode;
+        setBg(numbersBtn, numbersMode ? 0xFF2F9E44 : 0xFF2F6FED);
+        toast(numbersMode ? "Numbers mode - write digits" : "Back to letters");
+        if (numbersMode && digitRecognizer != null && !digitReady) toast("Digit model is still downloading, one moment");
+    }
+
+    /** Adds whatever's on the clipboard to the end of the box, the same way a suggestion chip does. */
+    private void pasteFromClipboard() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipData d = cm == null ? null : cm.getPrimaryClip();
+        if (d == null || d.getItemCount() == 0) { toast("Nothing on the clipboard"); return; }
+        CharSequence s = d.getItemAt(0).coerceToText(this);
+        if (s == null || s.length() == 0) { toast("Nothing on the clipboard"); return; }
+        appendSuggestion(s.toString());
     }
 
     /** Called after every stroke. Candidates beyond the first are offered as tappable chips, since
      *  a misread letter is often fixed by picking what ML Kit read second-best rather than redrawing. */
     private void recognizeNow() {
-        if (recognizer == null || !modelReady) return;
-        if (previewText.hasFocus()) return;   // the user is correcting a spelling mistake by hand - don't overwrite it
+        DigitalInkRecognizer recognizer = numbersMode ? digitRecognizer : textRecognizer;
+        boolean ready = numbersMode ? digitReady : textReady;
+        if (recognizer == null || !ready) return;
+        // Don't overwrite a hand correction (typed fix, or an appended suggestion) until a new stroke starts.
+        if (previewText.hasFocus() || suppressNextAuto) return;
         Ink ink = canvas.toInk();
         if (ink.getStrokes().isEmpty()) { setPreview(""); return; }
         recognizer.recognize(ink)
@@ -133,11 +172,19 @@ public class HandwriteActivity extends Activity {
                     for (int i = 1; i < result.getCandidates().size() && i <= 4; i++) {
                         String alt = result.getCandidates().get(i).getText();
                         TextView chip = chip(alt);
-                        chip.setOnClickListener(v -> setPreview(alt));
+                        chip.setOnClickListener(v -> appendSuggestion(alt));
                         candidatesRow.addView(chip);
                     }
                 })
                 .addOnFailureListener(e -> { /* keep showing the last good reading */ });
+    }
+
+    /** Tapping a suggestion chip adds it to what's already in the box instead of replacing it, so
+     *  picking the right alternate for one word doesn't throw away the words already accepted. */
+    private void appendSuggestion(String alt) {
+        String cur = previewText.getText().toString();
+        setPreview(cur.trim().isEmpty() ? alt : cur + " " + alt);
+        suppressNextAuto = true;
     }
 
     private void setPreview(String s) { previewText.setText(s); }
@@ -271,6 +318,7 @@ public class HandwriteActivity extends Activity {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     previewText.clearFocus();   // writing more resumes the live reading, overwriting any typed fix
+                    suppressNextAuto = false;
                     redoPaths.clear(); redoStrokes.clear();   // a new stroke abandons any redo history
                     currentPath = new Path();
                     currentPath.moveTo(x, y);
