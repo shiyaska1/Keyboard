@@ -698,6 +698,12 @@ public class KeyboardService extends InputMethodService {
         moreScroll.addView(moreRow);
         root.addView(moreScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(land ? 36 : 40)));
         provKey = overflowKey(moreRow, "PROV", providerShort());
+        // The note-taking keys (read text from a picture, draw, handwrite) are the ones in active
+        // daily use, so they sit right after PROV - first in the scrollable row - instead of after
+        // VHIST/SNIP/DIR/ACCT/TALLY/CAM, which used to push them off the visible edge.
+        addOverflow(moreRow, "OCR", "\uD83D\uDDBC");
+        addOverflow(moreRow, "DRAW", "\uD83C\uDFA8");
+        addOverflow(moreRow, "HWRITE", "\u270D");
         addOverflow(moreRow, "VHIST", "\uD83D\uDCC2");
         addOverflow(moreRow, "SNIP", "\uD83D\uDCDD");
         addOverflow(moreRow, "DIR", "\uD83D\uDCD1");
@@ -705,9 +711,6 @@ public class KeyboardService extends InputMethodService {
         addOverflow(moreRow, "TALLY", "\uD83E\uDDEE");
         camKey = overflowKey(moreRow, "CAM", "\uD83D\uDCF7");
         if (vrecording) setBg(camKey, REC);
-        addOverflow(moreRow, "OCR", "\uD83D\uDDBC");
-        addOverflow(moreRow, "DRAW", "\uD83C\uDFA8");
-        addOverflow(moreRow, "HWRITE", "\u270D");
         wideKey = overflowKey(moreRow, "WIDE", "\u2194");          // "Wide": shorter, roomier keys, screen stays put
         if (wideMode) setBg(wideKey, ACCENT);
         rotKey = overflowKey(moreRow, "ROTATE", "\u21BB");         // turns the whole keyboard 90 degrees in place
